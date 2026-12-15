@@ -80,6 +80,13 @@ function sendInput() {
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'input', ...input }));
 }
 setInterval(sendInput, 50); // 也定時送，讓瞄準角度持續更新
+let lastSentAngle = 0, lastAngleSend = 0;
+// 滑鼠方向一變就盡快送出（最多每 16 毫秒一次），伺服器的砲台方向才跟得上
+function sendAngleIfChanged(now) {
+  if (Math.abs(input.angle - lastSentAngle) > 0.005 && now - lastAngleSend >= 16) {
+    lastSentAngle = input.angle; lastAngleSend = now; sendInput();
+  }
+}
 
 // ---------- 繪圖 ----------
 function draw() {
@@ -150,7 +157,7 @@ function draw() {
       ctx.setLineDash([4, 3]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(s.x, s.y, radius + 3, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
     }
-    const a = s.a; // 砲台方向由伺服器決定（有轉動速度）
+    const a = p.id === myId && mouse ? input.angle : s.a; // 自己的砲管直接畫在滑鼠方向，不等伺服器
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x + Math.cos(a) * (radius + 10), s.y + Math.sin(a) * (radius + 10)); ctx.stroke();
     ctx.fillStyle = '#300'; ctx.fillRect(s.x - 20, s.y - radius - 14, 40, 5);
@@ -164,6 +171,7 @@ function draw() {
   // 角色移動時滑鼠沒動也要更新瞄準方向
   const mine = shown.get(myId);
   if (mouse && mine) input.angle = Math.atan2(mouse.y - mine.y, mouse.x - mine.x);
+  sendAngleIfChanged(now);
 
   drawHitFx(now);
 

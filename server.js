@@ -15,7 +15,7 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
 const TICK_RATE = 30;        // 每秒模擬次數
 const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
-const PLAYER = { radius: 16, speed: 286, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // 砲台每秒轉 240 度
+const PLAYER = { radius: 16, speed: 286, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // turnSpeed 只用在 NPC：每秒轉 240 度；玩家砲台直接對準滑鼠
 const BULLET = { radius: 2.5, speed: 299, damage: 20, lifeMs: 7650, cooldownMs: 200, maxBounces: 2 };
 const WALLS = [
   { x: 200, y: 140, w: 40, h: 180 },
@@ -283,7 +283,8 @@ function tick(room, now, dt) {
     if (!p.alive) { if (now >= p.respawnAt) spawn(room, p); continue; }
     movePlayer(p, dt, now);
     // 砲台以固定速度轉向滑鼠方向，不會瞬間對準
-    p.turret = rotateToward(p.turret, p.input.angle, PLAYER.turnSpeed * dt);
+    // 玩家砲台直接對準滑鼠方向；NPC 維持每秒 240 度的轉速，難度不變
+    p.turret = p.isBot ? rotateToward(p.turret, p.input.angle, PLAYER.turnSpeed * dt) : p.input.angle;
     if (p.input.fire && now - p.lastShot >= Pk.fireCooldown(p, now, p.cooldownMs || BULLET.cooldownMs)) {
       p.lastShot = now;
       const dmg = Pk.bulletDamage(p, now, BULLET.damage);

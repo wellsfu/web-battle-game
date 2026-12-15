@@ -54,11 +54,11 @@ function lineBlocked(a, b, walls) {
     }
     check(moved > 50, `B 看到 A 移動（(${before.x},${before.y}) → (${after.x},${after.y})）`);
 
-    // 砲台轉速：要求轉 180 度，0.2 秒後應該還沒轉到（每秒 240 度）
+    // 砲台無延遲：要求轉 180 度，0.2 秒後應該已經對準
     send(A, { angle: 0 }); await sleep(800);
     send(A, { angle: Math.PI }); await sleep(200);
     const turned = Math.abs(find(B, A.id).angle);
-    check(turned > 0.2 && turned < 2.5, `砲台有轉動速度，不會瞬間對準（0.2 秒後角度 ${turned.toFixed(2)}）`);
+    check(Math.abs(turned - Math.PI) < 0.01, `砲台無延遲對準滑鼠方向（0.2 秒後角度 ${turned.toFixed(2)}）`);
 
     // 攻擊同步：A 瞄準 B 射擊
     for (let t = 0; t < 20; t++) {
