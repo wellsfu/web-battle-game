@@ -11,6 +11,7 @@ let bulletCfg = { radius: 5, maxBounces: 2 };
 let lastFrame = performance.now();
 const shown = new Map();    // id -> 畫面上目前顯示的位置（做平滑插值）
 const input = { up: false, down: false, left: false, right: false, fire: false, angle: 0 };
+let mouse = null;            // 滑鼠在畫布上的位置（畫準星用）
 const logs = [];
 
 document.getElementById('join').addEventListener('submit', (e) => {
@@ -64,6 +65,7 @@ canvas.addEventListener('mousemove', (e) => {
   const r = canvas.getBoundingClientRect();
   const mx = (e.clientX - r.left) * canvas.width / r.width;
   const my = (e.clientY - r.top) * canvas.height / r.height;
+  mouse = { x: mx, y: my };
   input.angle = Math.atan2(my - me.y, mx - me.x);
 });
 canvas.addEventListener('mousedown', (e) => { if (e.button === 0) { input.fire = true; sendInput(); } });
@@ -91,11 +93,13 @@ function draw() {
   }
   // 子彈：用伺服器給的位置和速度，算出「此刻」應該在哪（含反彈），每一幀都畫，不會一格一格跳
   const since = Math.min((now - targetAt) / 1000, 0.15);
-  ctx.fillStyle = '#ffd34d';
+  const colorOf = new Map(target.players.map(p => [p.id, p.color]));
   for (const b of target.bullets) {
     const p = { x: b.x, y: b.y, vx: b.vx || 0, vy: b.vy || 0, bounces: b.bounces || 0 };
     if (window.Physics && since > 0 && !Physics.stepBullet(p, since, world, walls, bulletCfg.radius, bulletCfg.maxBounces)) continue;
-    ctx.beginPath(); ctx.arc(p.x, p.y, bulletCfg.radius, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = colorOf.get(b.owner) || '#ffd34d'; // 子彈顏色跟射擊的玩家一樣
+    ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(p.x, p.y, bulletCfg.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
   const follow = 1 - Math.exp(-frameDt * 18); // 不論螢幕更新率，跟上伺服器位置的速度都一樣
 
@@ -103,14 +107,15 @@ function draw() {
   for (const p of target.players) {
     ids.add(p.id);
     let s = shown.get(p.id);
-    if (!s || !p.alive) { s = { x: p.x, y: p.y }; shown.set(p.id, s); }
+    if (!s || !p.alive) { s = { x: p.x, y: p.y, a: p.angle }; shown.set(p.id, s); }
     s.x += (p.x - s.x) * follow; s.y += (p.y - s.y) * follow; // 平滑跟上伺服器位置
+    s.a += Physics.angleDiff(s.a, p.angle) * follow;          // 砲台角度也平滑跟上
     if (!p.alive) continue;
     ctx.globalAlpha = 1;
     ctx.fillStyle = p.color;
     ctx.beginPath(); ctx.arc(s.x, s.y, radius, 0, Math.PI * 2); ctx.fill();
     if (p.id === myId) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
-    const a = p.id === myId ? input.angle : p.angle; // 自己的瞄準用本地值，手感較即時
+    const a = s.a; // 砲台方向由伺服器決定（有轉動速度）
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x + Math.cos(a) * (radius + 10), s.y + Math.sin(a) * (radius + 10)); ctx.stroke();
     ctx.fillStyle = '#300'; ctx.fillRect(s.x - 20, s.y - radius - 14, 40, 5);
@@ -119,6 +124,21 @@ function draw() {
     ctx.fillText(p.name, s.x, s.y + radius + 14);
   }
   for (const id of shown.keys()) if (!ids.has(id)) shown.delete(id);
+
+  // 角色移動時滑鼠沒動也要更新瞄準方向
+  const mine = shown.get(myId);
+  if (mouse && mine) input.angle = Math.atan2(mouse.y - mine.y, mouse.x - mine.x);
+
+  // 準星：顯示滑鼠瞄準的位置，砲台會慢慢轉過去
+  if (mouse) {
+    ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 7, 0, Math.PI * 2);
+    ctx.moveTo(mouse.x - 11, mouse.y); ctx.lineTo(mouse.x - 4, mouse.y);
+    ctx.moveTo(mouse.x + 4, mouse.y); ctx.lineTo(mouse.x + 11, mouse.y);
+    ctx.moveTo(mouse.x, mouse.y - 11); ctx.lineTo(mouse.x, mouse.y - 4);
+    ctx.moveTo(mouse.x, mouse.y + 4); ctx.lineTo(mouse.x, mouse.y + 11);
+    ctx.stroke();
+  }
 
   const me = target.players.find(p => p.id === myId);
   if (me && !me.alive) {

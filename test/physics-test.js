@@ -1,6 +1,6 @@
 // 子彈反彈的單元測試
 const assert = require('assert');
-const { stepBullet } = require('../public/physics.js');
+const { stepBullet, rotateToward } = require('../public/physics.js');
 const world = { w: 400, h: 300 };
 const r = 5;
 let ok = true;
@@ -30,6 +30,13 @@ for (let i = 0; i < 60 && stepBullet(b, 1 / 30, world, walls, r, 99); i++) {
   if (walls.some(w => b.x > w.x && b.x < w.x + w.w)) inside = true;
 }
 check(!inside, '高速子彈不會穿進牆裡');
+
+// 5. 砲台轉動：每步最多轉 maxStep，走最短方向，到了就停
+let a = rotateToward(0, Math.PI / 2, 0.1);
+check(Math.abs(a - 0.1) < 1e-9, '砲台每次最多轉固定角度');
+a = rotateToward(3.0, -3.0, 0.1); // 跨過 ±π，最短方向是正轉
+check(a > 3.0 || a < -3.0, '砲台走最短方向轉（跨過 180 度）');
+check(rotateToward(1.0, 1.05, 0.1) === 1.05, '差距小於一步時直接對準');
 
 console.log(ok ? '\n物理測試全部通過' : '\n物理測試有失敗');
 process.exit(ok ? 0 : 1);

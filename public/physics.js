@@ -34,7 +34,23 @@
     return true;
   }
 
-  const api = { circleHitsRect, hitsWall, stepBullet };
+  // 角度差，結果在 -π ~ π，代表最短的轉動方向
+  function angleDiff(from, to) {
+    let d = (to - from) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+
+  // 從 current 往 target 轉，最多轉 maxStep 弧度，走最短的方向
+  function rotateToward(current, target, maxStep) {
+    const d = angleDiff(current, target);
+    if (Math.abs(d) <= maxStep) return target;
+    const a = current + Math.sign(d) * maxStep;
+    return Math.atan2(Math.sin(a), Math.cos(a)); // 保持在 -π ~ π
+  }
+
+  const api = { circleHitsRect, hitsWall, stepBullet, angleDiff, rotateToward };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Physics = api;
 })(this);

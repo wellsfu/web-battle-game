@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
-const { circleHitsRect, stepBullet } = require('./public/physics.js');
+const { circleHitsRect, stepBullet, rotateToward } = require('./public/physics.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 // 允許連線的網頁來源，逗號分隔，例如 https://wellsfu.github.io
@@ -14,7 +14,7 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
 const TICK_RATE = 30;        // 每秒模擬次數
 const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
-const PLAYER = { radius: 16, speed: 220, maxHp: 100, respawnMs: 3000 };
+const PLAYER = { radius: 16, speed: 220, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // 砲台每秒轉 240 度
 const BULLET = { radius: 5, speed: 260, damage: 20, lifeMs: 4400, cooldownMs: 200, maxBounces: 2 };
 const WALLS = [
   { x: 200, y: 140, w: 40, h: 180 },
@@ -82,9 +82,11 @@ function tick(room, now, dt) {
   for (const p of room.players.values()) {
     if (!p.alive) { if (now >= p.respawnAt) spawn(room, p); continue; }
     movePlayer(p, dt);
+    // 砲台以固定速度轉向滑鼠方向，不會瞬間對準
+    p.turret = rotateToward(p.turret, p.input.angle, PLAYER.turnSpeed * dt);
     if (p.input.fire && now - p.lastShot >= BULLET.cooldownMs) {
       p.lastShot = now;
-      const a = p.input.angle;
+      const a = p.turret; // 子彈沿著砲台目前的方向射出
       room.bullets.push({
         id: room.nextBulletId++, owner: p.id,
         x: p.x + Math.cos(a) * (PLAYER.radius + 6), y: p.y + Math.sin(a) * (PLAYER.radius + 6),
@@ -117,11 +119,11 @@ function snapshot(room) {
     t: 'state',
     players: [...room.players.values()].map(p => ({
       id: p.id, name: p.name, color: p.color, x: Math.round(p.x), y: Math.round(p.y),
-      angle: +p.input.angle.toFixed(2), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths,
+      angle: +p.turret.toFixed(3), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths,
     })),
     // 附上速度和反彈次數，讓瀏覽器能在兩次更新之間自己補算位置
     bullets: room.bullets.map(b => ({
-      id: b.id, x: +b.x.toFixed(1), y: +b.y.toFixed(1), vx: Math.round(b.vx), vy: Math.round(b.vy), bounces: b.bounces,
+      id: b.id, owner: b.owner, x: +b.x.toFixed(1), y: +b.y.toFixed(1), vx: Math.round(b.vx), vy: Math.round(b.vy), bounces: b.bounces,
     })),
   };
 }
@@ -165,7 +167,7 @@ wss.on('connection', (ws) => {
       player = {
         id, ws, name: String(msg.name || `玩家${id}`).slice(0, 12), color: COLORS[(id - 1) % COLORS.length],
         input: { up: false, down: false, left: false, right: false, fire: false, angle: 0 },
-        lastShot: 0, kills: 0, deaths: 0,
+        lastShot: 0, kills: 0, deaths: 0, turret: 0,
       };
       spawn(room, player);
       room.players.set(id, player);

@@ -53,6 +53,12 @@ function lineBlocked(a, b, walls) {
     }
     check(moved > 50, `B 看到 A 移動（(${before.x},${before.y}) → (${after.x},${after.y})）`);
 
+    // 砲台轉速：要求轉 180 度，0.2 秒後應該還沒轉到（每秒 240 度）
+    send(A, { angle: 0 }); await sleep(800);
+    send(A, { angle: Math.PI }); await sleep(200);
+    const turned = Math.abs(find(B, A.id).angle);
+    check(turned > 0.2 && turned < 2.5, `砲台有轉動速度，不會瞬間對準（0.2 秒後角度 ${turned.toFixed(2)}）`);
+
     // 攻擊同步：A 瞄準 B 射擊
     for (let t = 0; t < 20; t++) {
       const a = find(A, A.id), b = find(A, B.id);
@@ -68,6 +74,7 @@ function lineBlocked(a, b, walls) {
     check(B.sawBullet, 'B 看得到 A 射出的子彈');
     const lb = B.lastBullet || {};
     check(Number.isFinite(lb.vx) && Number.isFinite(lb.vy) && Number.isFinite(lb.bounces), '子彈資料含速度與反彈次數（瀏覽器補畫用）');
+    check(lb.owner === A.id, '子彈資料含射擊者（瀏覽器用來上色）');
     const bState = find(B, B.id);
     const blocked = lineBlocked(find(A, A.id), bState, A.walls);
     if (blocked) console.log('ℹ️  兩人之間有牆擋住，略過扣血檢查');
