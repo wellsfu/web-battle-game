@@ -7,7 +7,7 @@ const { WebSocketServer } = require('ws');
 const { circleHitsRect, stepBullet, rotateToward } = require('./public/physics.js');
 const Pk = require('./pickups.js');
 const { WEAPONS, laserTargets, laserEnd, steerMissile } = require('./weapons.js');
-const { makeWalls, damageWall, rectInCircle } = require('./walls.js');
+const { makeWalls, damageWall, rectInCircle, RESPAWN_MS: WALL_RESPAWN_MS } = require('./walls.js');
 const { ROUND, ZONE, newZone, zoneRadius, ranking } = require('./zone.js');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -66,7 +66,7 @@ function getRoom(name) {
     const room = {
       name, players: new Map(), bullets: [], nextBulletId: 1, pickups: [], nextPickupId: 1, nextPickupAt: 0,
       hits: [], beams: [], booms: [], mines: [], nextMineId: 1, scored: new Set(), nextShotId: 1,
-      walls: makeWalls(), walkable: null, round: null,
+      walls: makeWalls(), broken: [], walkable: null, round: null,
     };
     startRound(room, Date.now(), 1);
     rooms.set(name, room);
@@ -77,7 +77,7 @@ function getRoom(name) {
 // ---------- 局制與縮圈 ----------
 function startRound(room, now, n) {
   room.round = { n, phase: 'play', startAt: now, endAt: now + ROUND.ms, zone: newZone(WORLD), results: null, resultsUntil: 0 };
-  room.walls = makeWalls(); rebuildGrid(room); // 牆在每局開始復原
+  room.walls = makeWalls(); room.broken = []; rebuildGrid(room); // 牆在每局開始復原
   room.bullets = []; room.mines = []; room.pickups = []; room.scored.clear();
   room.nextPickupAt = now + rand(...PICKUP_INTERVAL);
   for (const p of room.players.values()) {
@@ -195,9 +195,31 @@ function hitWall(room, wall, dmg) {
   if (!wall || !wall.breakable || wall.hp <= 0) return;
   if (damageWall(wall, dmg)) {
     room.walls = room.walls.filter(w => w !== wall);
+    room.broken.push({ wall, respawnAt: Date.now() + WALL_RESPAWN_MS }); // 15 秒後在原地重生
     rebuildGrid(room);
     room.booms.push({ x: Math.round(wall.x + wall.w / 2), y: Math.round(wall.y + wall.h / 2), r: Math.round(Math.max(wall.w, wall.h) * 0.7), wall: 1 });
   }
+}
+
+// 被打碎的牆時間到就重生（血量回滿）。時間到時原地有玩家（或地雷），這次就不生，
+// 再等 15 秒重新檢查一次；重生時位置上的子彈直接消失
+function updateBrokenWalls(room, now) {
+  let changed = false;
+  room.broken = room.broken.filter((entry) => {
+    const wall = entry.wall;
+    if (now < entry.respawnAt) return true;
+    const pad = 2;
+    const occupied = [...room.players.values()].some(p => p.alive && circleHitsRect(p.x, p.y, PLAYER.radius + pad, wall)) ||
+      room.mines.some(m => circleHitsRect(m.x, m.y, 8, wall));
+    if (occupied) { entry.respawnAt = now + WALL_RESPAWN_MS; return true; }
+    wall.hp = wall.maxHp;
+    room.walls.push(wall);
+    room.bullets = room.bullets.filter(b => !circleHitsRect(b.x, b.y, b.r, wall));
+    room.booms.push({ x: Math.round(wall.x + wall.w / 2), y: Math.round(wall.y + wall.h / 2), r: Math.round(Math.max(wall.w, wall.h) * 0.7), wall: 2 });
+    changed = true;
+    return false;
+  });
+  if (changed) rebuildGrid(room);
 }
 
 // ---------- 傷害與計分 ----------
@@ -485,6 +507,7 @@ function tick(room, now, dt) {
   updatePickups(room, now);
   updateBullets(room, now, dt);
   updateMines(room, now);
+  updateBrokenWalls(room, now);
 }
 
 function snapshot(room) {
@@ -499,6 +522,8 @@ function snapshot(room) {
       results: r.phase === 'results' ? r.results : null,
     },
     walls: room.walls.map(w => ({ id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, b: w.breakable ? 1 : 0, hp: w.hp, max: w.maxHp })),
+    // 被打碎、等著重生的牆：位置和剩餘秒數
+    broken: room.broken.map(({ wall, respawnAt }) => ({ id: wall.id, x: wall.x, y: wall.y, w: wall.w, h: wall.h, left: Math.max(0, Math.ceil((respawnAt - now) / 1000)) })),
     players: [...room.players.values()].map(p => ({
       id: p.id, name: p.name, color: p.color, bot: !!p.isBot, x: Math.round(p.x), y: Math.round(p.y),
       angle: +p.turret.toFixed(3), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths, score: p.score,

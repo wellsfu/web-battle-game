@@ -100,7 +100,7 @@ async function laserTest() {
 }
 
 async function wallTest() {
-  const port = 3992, srv = startServer(port, { PICKUP_INTERVAL_MS: '999999' });
+  const port = 3992, srv = startServer(port, { PICKUP_INTERVAL_MS: '999999', WALL_RESPAWN_MS: '1500' });
   try {
     await sleep(500);
     const a = await client(port, 'Breaker', 'wall-room');
@@ -128,6 +128,52 @@ async function wallTest() {
     for (let i = 0; i < 200 && !gone; i++) { await sleep(50); gone = !a.state.walls.some(x => x.id === target.id); }
     send(a, {});
     check(gone, '牆被打到血量歸零就碎掉');
+    check(a.state.broken && a.state.broken.some(g => g.id === target.id), '碎掉的牆顯示在重生清單上（有倒數）');
+    let back = null;
+    for (let i = 0; i < 80 && !back; i++) { await sleep(50); back = a.state.walls.find(x => x.id === target.id); }
+    check(back && back.hp === target.max, `碎掉的牆時間到在原地重生、血量回滿（${back ? back.hp : '沒有重生'}）`);
+    a.ws.close();
+  } catch (e) { console.error(e); ok = false; }
+  srv.kill();
+}
+
+async function occupiedTest() {
+  // 牆重生時間到時有玩家站在原地：這次不生，再等一輪
+  const port = 3991, srv = startServer(port, { PICKUP_INTERVAL_MS: '999999', WALL_RESPAWN_MS: '6000' });
+  try {
+    await sleep(500);
+    const a = await client(port, 'Sitter', 'sit-room');
+    await sleep(300);
+    const p = me(a), walls = a.state.walls;
+    const target = walls.filter(w => w.b && w.w === w.h).find(w => {
+      const cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+      return walls.every(o => o === w || !segHitsRect(p.x, p.y, cx, cy, o, 18));
+    });
+    if (!target) { console.log('ℹ️ 出生點看不到木箱，略過「有人站著不重生」'); a.ws.close(); return; }
+    const cx = target.x + target.w / 2, cy = target.y + target.h / 2;
+    send(a, { fire: true, angle: Math.atan2(cy - p.y, cx - p.x) });
+    for (let i = 0; i < 200 && a.state.walls.some(x => x.id === target.id); i++) await sleep(50);
+    const brokeAt = Date.now();
+    // 走進木箱原本的位置站著
+    let inside = false;
+    for (let i = 0; i < 100 && !inside; i++) {
+      const q = me(a), dx = cx - q.x, dy = cy - q.y;
+      inside = Math.abs(dx) < 6 && Math.abs(dy) < 6;
+      send(a, { right: dx > 4, left: dx < -4, down: dy > 4, up: dy < -4 });
+      await sleep(40);
+    }
+    send(a, {});
+    if (!inside || Date.now() - brokeAt > 5500) { console.log('ℹ️ 來不及走到木箱位置，略過「有人站著不重生」'); a.ws.close(); return; }
+    while (Date.now() - brokeAt < 6800) await sleep(50);
+    const g = (a.state.broken || []).find(x => x.id === target.id);
+    check(!a.state.walls.some(x => x.id === target.id) && g && g.left >= 4, `有玩家站在原地時這次不重生，重新倒數（剩 ${g && g.left} 秒）`);
+    // 走開，等下一輪
+    const away = Math.atan2(300 - cy, 480 - cx);
+    for (let i = 0; i < 20; i++) { send(a, { right: Math.cos(away) > 0.3, left: Math.cos(away) < -0.3, down: Math.sin(away) > 0.3, up: Math.sin(away) < -0.3 }); await sleep(50); }
+    send(a, {});
+    let back = null;
+    for (let i = 0; i < 160 && !back; i++) { await sleep(50); back = a.state.walls.find(x => x.id === target.id); }
+    check(back, '玩家離開後，下一輪時間到就重生');
     a.ws.close();
   } catch (e) { console.error(e); ok = false; }
   srv.kill();
@@ -137,6 +183,7 @@ async function wallTest() {
   await roundsTest();
   await laserTest();
   await wallTest();
+  await occupiedTest();
   console.log(ok ? '\n新玩法連線測試全部通過' : '\n新玩法連線測試有失敗');
   process.exit(ok ? 0 : 1);
 })();

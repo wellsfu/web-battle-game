@@ -31,4 +31,7 @@ function rectInCircle(wall, x, y, r) {
   return (x - nx) ** 2 + (y - ny) ** 2 <= r * r;
 }
 
-module.exports = { LAYOUT, makeWalls, damageWall, rectInCircle };
+// 被打碎的牆過多久重生（毫秒）；測試時可用環境變數 WALL_RESPAWN_MS 縮短
+const RESPAWN_MS = Number(process.env.WALL_RESPAWN_MS) || 15000;
+
+module.exports = { RESPAWN_MS, LAYOUT, makeWalls, damageWall, rectInCircle };

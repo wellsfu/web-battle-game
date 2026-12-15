@@ -337,6 +337,12 @@ function escapeHtml(s) {
 
 // ---------- 牆、安全區、地雷、雷射、爆炸 ----------
 function drawWalls() {
+  for (const g of (target && target.broken) || []) { // 被打碎的牆：虛線框加重生倒數
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(200,160,120,.45)'; ctx.lineWidth = 1.5;
+    ctx.strokeRect(g.x + 1, g.y + 1, g.w - 2, g.h - 2); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(230,200,170,.7)'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(`${g.left}s`, g.x + g.w / 2, g.y + g.h / 2); ctx.textBaseline = 'alphabetic';
+  }
   for (const w of walls) {
     if (!w.b && !w.breakable) { ctx.fillStyle = '#3a3f4d'; ctx.fillRect(w.x, w.y, w.w, w.h); continue; }
     const max = w.max || w.maxHp || 1, k = Math.max(0, Math.min(1, w.hp / max));
@@ -420,6 +426,11 @@ function drawBlasts(now) {
     const b = boomList[i], t = (now - b.at) / 450;
     if (t >= 1) { boomList.splice(i, 1); continue; }
     ctx.globalAlpha = (1 - t) * 0.8;
+    if (b.wall === 2) { // 牆重生：從外往內收的白框
+      ctx.strokeStyle = '#ffe0b2'; ctx.lineWidth = 3;
+      const s = b.r * (1.4 - t);
+      ctx.strokeRect(b.x - s, b.y - s, s * 2, s * 2); continue;
+    }
     ctx.fillStyle = b.wall ? '#a1887f' : '#ff9100';
     ctx.beginPath(); ctx.arc(b.x, b.y, b.r * (0.4 + 0.6 * t), 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#ffe082'; ctx.lineWidth = 3;
