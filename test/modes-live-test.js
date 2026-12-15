@@ -44,6 +44,8 @@ async function roundsTest() {
     await sleep(200);
     const anonName = anon.state.players.find(q => q.id === anon.id).name;
     check(/^[\u4e00-\u9fff]{4}\d{2}$/.test(anonName), `沒填名字的玩家拿到隨機名字（${anonName}）`);
+    const cols = anon.state.players.map(q => q.color);
+    check(cols.every(c => /^#[0-9a-f]{6}$/i.test(c)) && new Set(cols).size === cols.length, `每位玩家都有自己的顏色（${cols.join(', ')}）`);
     anon.ws.close(); await sleep(100);
     const r0 = a.state.round;
     check(r0 && r0.n === 1 && r0.phase === 'play' && r0.left > 4, `第 1 局進行中（剩 ${r0 && r0.left} 秒）`);

@@ -580,7 +580,8 @@ wss.on('connection', (ws) => {
       if (humansIn(room).length >= MAX_HUMANS) return ws.send(JSON.stringify({ t: 'error', text: `房間已滿（最多 ${MAX_HUMANS} 人）` }));
       const id = nextPlayerId++;
       player = {
-        id, ws, name: (String(msg.name || '').trim() || randomName()).slice(0, 12), // 沒填名字就給隨機名字 color: COLORS[(id - 1) % COLORS.length],
+        // 沒填名字就給隨機名字；每位玩家有自己的顏色（子彈也用這個顏色）
+        id, ws, name: (String(msg.name || '').trim() || randomName()).slice(0, 12), color: COLORS[(id - 1) % COLORS.length],
         input: { up: false, down: false, left: false, right: false, fire: false, angle: 0 },
         lastShot: 0, kills: 0, deaths: 0, score: 0, turret: 0, effects: {},
       };

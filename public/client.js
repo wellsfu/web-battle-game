@@ -164,7 +164,7 @@ function draw() {
     s.a += Physics.angleDiff(s.a, p.angle) * follow;          // 砲台角度也平滑跟上
     if (!p.alive) continue;
     ctx.globalAlpha = 1;
-    ctx.fillStyle = p.color;
+    ctx.fillStyle = p.color || '#888';
     ctx.beginPath(); ctx.arc(s.x, s.y, radius, 0, Math.PI * 2); ctx.fill();
     if (p.id === myId) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
     if ((flashUntil.get(p.id) || 0) > now) { // 被打中閃白
