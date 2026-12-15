@@ -28,8 +28,11 @@ jobs:
       - name: 寫入遊戲伺服器網址
         env:
           GAME_SERVER_URL: ${{ vars.GAME_SERVER_URL }}
+        # 沒設定變數時，保留 repo 裡 public/config.js 的網址
         run: |
-          node -e "require('fs').writeFileSync('public/config.js', 'window.GAME_CONFIG = ' + JSON.stringify({ serverUrl: process.env.GAME_SERVER_URL || '' }) + ';\n')"
+          if [ -n "$GAME_SERVER_URL" ]; then
+            node -e "require('fs').writeFileSync('public/config.js', 'window.GAME_CONFIG = ' + JSON.stringify({ serverUrl: process.env.GAME_SERVER_URL }) + ';\n')"
+          fi
           cat public/config.js
 
       - uses: actions/configure-pages@v5

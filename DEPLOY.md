@@ -74,12 +74,15 @@ git push -u origin main
 
 ## 4. 讓網頁連到伺服器
 
-1. GitHub repo → **Settings** → **Secrets and variables** → **Actions** → **Variables** 分頁 → **New repository variable**。
-2. Name 填 `GAME_SERVER_URL`，Value 填 Render 的網址，例如：
-   ```
-   https://web-battle-game-server.onrender.com
-   ```
-3. **Actions** → 「發布網頁到 GitHub Pages」→ **Run workflow**，讓網頁帶著新網址重新發布。
+伺服器網址寫在 `public/config.js` 的 `serverUrl`，目前是：
+```
+https://web-battle-game-server.onrender.com
+```
+要換伺服器時，改這個檔案再推到 `main`，網頁就會自動重新發布。
+
+（另一種做法：repo → **Settings** → **Secrets and variables** → **Actions** → **Variables** 新增 `GAME_SERVER_URL`，發布時會用它覆寫 `config.js`。）
+
+在本機（localhost）開網頁時會自動改連本機伺服器，不受這個設定影響。
 
 ---
 

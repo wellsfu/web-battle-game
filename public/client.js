@@ -32,7 +32,8 @@ document.getElementById('join').addEventListener('submit', (e) => {
 // 伺服器網址：?server= 參數優先，其次 config.js，最後用網頁所在的主機
 function serverUrl() {
   const fromQuery = new URLSearchParams(location.search).get('server');
-  let url = fromQuery || (window.GAME_CONFIG && window.GAME_CONFIG.serverUrl) || '';
+  const isLocal = ['localhost', '127.0.0.1', ''].includes(location.hostname);
+  let url = fromQuery || (!isLocal && window.GAME_CONFIG && window.GAME_CONFIG.serverUrl) || '';
   if (!url) return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
   url = url.replace(/^http/, 'ws').replace(/\/+$/, '');
   return /\/ws$/.test(url) ? url : url + '/ws';
