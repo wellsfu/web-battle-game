@@ -21,10 +21,22 @@ let zoneDps = 10, mineBlast = 75;
 const beamList = [];         // 雷射光束（顯示 0.25 秒）
 const boomList = [];         // 爆炸圈（地雷、飛彈、牆碎掉）
 
+// 名字：記在瀏覽器裡，下次打開自動填上；第一次來就給一個隨機名字，可以自己改或按 🎲 換一個
+const NAME_KEY = 'battle.name';
+const nameInput = document.getElementById('name');
+function loadName() { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } }
+function saveName(n) { try { localStorage.setItem(NAME_KEY, n); } catch { /* 無痕模式等情況存不了，就不記 */ } }
+const newName = () => (window.Names ? Names.randomName() : '玩家' + Math.floor(Math.random() * 1000));
+nameInput.value = loadName() || newName();
+const reroll = document.getElementById('reroll');
+if (reroll) reroll.addEventListener('click', () => { nameInput.value = newName(); });
+
 document.getElementById('join').addEventListener('submit', (e) => {
   e.preventDefault();
   if (ws) { ws.onclose = null; ws.close(); }
-  const name = document.getElementById('name').value.trim();
+  if (!nameInput.value.trim()) nameInput.value = newName();
+  const name = nameInput.value.trim().slice(0, 12);
+  saveName(name);
   const room = document.getElementById('room').value.trim() || 'lobby';
   ws = new WebSocket(serverUrl());
   let joined = false;
@@ -106,7 +118,7 @@ function draw() {
   drawWalls();
   if (!target) {
     ctx.fillStyle = '#889'; ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('輸入名字和房間後按「加入」', canvas.width / 2, canvas.height / 2);
+    ctx.fillText('確認名字和房間後按「加入」', canvas.width / 2, canvas.height / 2);
     return drawLog();
   }
   // 道具：彩色圓角方塊加一個字，輕微脈動

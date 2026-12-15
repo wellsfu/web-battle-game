@@ -40,6 +40,11 @@ async function roundsTest() {
     await sleep(500);
     const a = await client(port, 'Runner', 'round-room'), b = await client(port, 'Stay', 'round-room');
     await sleep(300);
+    const anon = await client(port, '', 'round-room');
+    await sleep(200);
+    const anonName = anon.state.players.find(q => q.id === anon.id).name;
+    check(/^[\u4e00-\u9fff]{4}\d{2}$/.test(anonName), `沒填名字的玩家拿到隨機名字（${anonName}）`);
+    anon.ws.close(); await sleep(100);
     const r0 = a.state.round;
     check(r0 && r0.n === 1 && r0.phase === 'play' && r0.left > 4, `第 1 局進行中（剩 ${r0 && r0.left} 秒）`);
     // A 往離安全區中心最遠的角落跑

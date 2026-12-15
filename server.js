@@ -6,6 +6,7 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { circleHitsRect, stepBullet, rotateToward } = require('./public/physics.js');
 const Pk = require('./pickups.js');
+const { randomName } = require('./public/names.js');
 const { WEAPONS, laserTargets, laserEnd, steerMissile } = require('./weapons.js');
 const { makeWalls, damageWall, rectInCircle, RESPAWN_MS: WALL_RESPAWN_MS } = require('./walls.js');
 const { ROUND, ZONE, newZone, zoneRadius, ranking } = require('./zone.js');
@@ -579,7 +580,7 @@ wss.on('connection', (ws) => {
       if (humansIn(room).length >= MAX_HUMANS) return ws.send(JSON.stringify({ t: 'error', text: `房間已滿（最多 ${MAX_HUMANS} 人）` }));
       const id = nextPlayerId++;
       player = {
-        id, ws, name: String(msg.name || `玩家${id}`).slice(0, 12), color: COLORS[(id - 1) % COLORS.length],
+        id, ws, name: (String(msg.name || '').trim() || randomName()).slice(0, 12), // 沒填名字就給隨機名字 color: COLORS[(id - 1) % COLORS.length],
         input: { up: false, down: false, left: false, right: false, fire: false, angle: 0 },
         lastShot: 0, kills: 0, deaths: 0, score: 0, turret: 0, effects: {},
       };

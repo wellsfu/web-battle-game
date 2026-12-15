@@ -21,6 +21,7 @@
   <h1>即時對戰雛形</h1>
   <form id="join">
     <input id="name" placeholder="你的名字" maxlength="12">
+    <button type="button" id="reroll" title="換一個隨機名字">🎲</button>
     <input id="room" placeholder="房間名稱" value="lobby" maxlength="24">
     <button type="submit">加入</button>
   </form>
@@ -32,6 +33,7 @@
   <div id="help">WASD 或方向鍵移動・滑鼠瞄準・按住左鍵射擊（子彈碰牆可反彈兩次）・血量歸零 3 秒後重生・灰色虛線框的是電腦 NPC・地圖上的彩色方塊是道具或武器，走過去就能撿・每局 2 分鐘，安全區會縮小，待在圈外會扣血・棕色的磚牆和木箱打得壞，碎掉 15 秒後重生</div>
   <script src="config.js"></script>
   <script src="physics.js"></script>
+  <script src="names.js"></script>
   <script src="client.js"></script>
 </body>
 </html>

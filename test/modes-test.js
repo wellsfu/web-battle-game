@@ -47,5 +47,11 @@ const m = { x: 0, y: 0, vx: 100, vy: 0 };
 steerMissile(m, { x: 0, y: 100 }, 0.1, 2.6);
 check(m.vy > 0 && Math.abs(Math.hypot(m.vx, m.vy) - 100) < 1e-9, '追蹤飛彈轉向目標，速度不變');
 
+// 隨機名字
+const { randomName } = require('../public/names.js');
+const names = Array.from({ length: 200 }, () => randomName());
+check(names.every(n => /^[\u4e00-\u9fff]{4}\d{2}$/.test(n) && n.length <= 12), `隨機名字格式正確（例如 ${names.slice(0, 3).join('、')}）`);
+check(new Set(names).size > 150, '隨機名字不容易重複');
+
 console.log(ok ? '\n新玩法單元測試全部通過' : '\n新玩法單元測試有失敗');
 process.exit(ok ? 0 : 1);
