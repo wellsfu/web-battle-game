@@ -76,7 +76,7 @@ function lineBlocked(a, b, walls) {
     const lb = B.lastBullet || {};
     check(Number.isFinite(lb.vx) && Number.isFinite(lb.vy) && Number.isFinite(lb.bounces), '子彈資料含速度與反彈次數（瀏覽器補畫用）');
     check(lb.owner === A.id, '子彈資料含射擊者（瀏覽器用來上色）');
-    // 子彈每秒只飛 299，距離遠時要等它飛到（最多再等 5 秒）
+    // 子彈每秒只飛 419，距離遠時要等它飛到（最多再等 5 秒）
     for (let t = 0; t < 50; t++) { const s = find(B, B.id); if (s.hp < 100 || s.deaths > 0) break; await sleep(100); }
     const bState = find(B, B.id);
     const blocked = lineBlocked(find(A, A.id), bState, A.walls);

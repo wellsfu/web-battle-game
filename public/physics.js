@@ -52,7 +52,31 @@
     return Math.atan2(Math.sin(a), Math.cos(a)); // 保持在 -π ~ π
   }
 
-  const api = { circleHitsRect, hitsWall, stepBullet, angleDiff, rotateToward };
+  // 坦克移動：往 (dx, dy) 方向走 dist 的距離。分軸移動，撞牆時只擋住該軸，可以貼牆滑動。
+  // 伺服器和瀏覽器（自己的坦克先在本機移動）都用這一份，兩邊算出來的位置才會一樣
+  function moveTank(p, dx, dy, dist, world, walls, r) {
+    const blocked = (x, y) => walls.some(w => circleHitsRect(x, y, r, w));
+    // 撞牆時走到剛好貼住牆為止（不管一步走多遠，停下的位置都一樣）
+    const slide = (from, to, test) => {
+      if (!test(to)) return to;
+      if (test(from)) return from;
+      let lo = from, hi = to;
+      for (let i = 0; i < 10; i++) { const mid = (lo + hi) / 2; if (test(mid)) hi = mid; else lo = mid; }
+      return lo;
+    };
+    p.x = slide(p.x, clamp(p.x + dx * dist, r, world.w - r), x => blocked(x, p.y));
+    p.y = slide(p.y, clamp(p.y + dy * dist, r, world.h - r), y => blocked(p.x, y));
+  }
+
+  // 方向鍵換成移動方向，斜走時速度不變
+  function inputDir(input) {
+    let dx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    let dy = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+    if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; }
+    return { dx, dy };
+  }
+
+  const api = { circleHitsRect, hitsWall, stepBullet, angleDiff, rotateToward, moveTank, inputDir };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Physics = api;
 })(this);

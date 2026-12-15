@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
-const { circleHitsRect, stepBullet, rotateToward } = require('./public/physics.js');
+const { circleHitsRect, stepBullet, rotateToward, moveTank, inputDir } = require('./public/physics.js');
 const Pk = require('./pickups.js');
 const { randomName } = require('./public/names.js');
 const { WEAPONS, laserTargets, laserEnd, steerMissile } = require('./weapons.js');
@@ -20,7 +20,7 @@ const TICK_RATE = 30;        // 每秒模擬次數
 const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
 const PLAYER = { radius: 16, speed: 286, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // turnSpeed 只用在 NPC：每秒轉 240 度；玩家砲台直接對準滑鼠
-const BULLET = { radius: 2.5, speed: 299, damage: 20, lifeMs: 7650, cooldownMs: 154, maxBounces: 2 }; // 玩家射擊間隔 154 毫秒（每秒約 6.5 發）
+const BULLET = { radius: 2.5, speed: 419, damage: 20, lifeMs: 5460, cooldownMs: 154, maxBounces: 2 }; // 子彈每秒飛 419、最多 5.46 秒（射程約 2290）； // 玩家射擊間隔 154 毫秒（每秒約 6.5 發）
 // NPC：每個房間的電腦玩家數量（環境變數 NPC_PER_ROOM 可調，0 = 不要 NPC）
 const NPC = {
   perRoom: process.env.NPC_PER_ROOM !== undefined ? Number(process.env.NPC_PER_ROOM) : 1,
@@ -130,14 +130,8 @@ function spawn(room, p) {
 
 function movePlayer(room, p, dt, now) {
   const speed = Pk.moveSpeed(p, now, PLAYER.speed), ox = p.x, oy = p.y;
-  let dx = (p.input.right ? 1 : 0) - (p.input.left ? 1 : 0);
-  let dy = (p.input.down ? 1 : 0) - (p.input.up ? 1 : 0);
-  if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; }
-  // 分軸移動，撞牆時只擋住該軸，可以貼牆滑動
-  const nx = clamp(p.x + dx * speed * dt, PLAYER.radius, WORLD.w - PLAYER.radius);
-  if (!blocked(room, nx, p.y, PLAYER.radius)) p.x = nx;
-  const ny = clamp(p.y + dy * speed * dt, PLAYER.radius, WORLD.h - PLAYER.radius);
-  if (!blocked(room, p.x, ny, PLAYER.radius)) p.y = ny;
+  const { dx, dy } = inputDir(p.input);
+  moveTank(p, dx, dy, speed * dt, WORLD, room.walls, PLAYER.radius); // 跟瀏覽器共用同一份移動規則
   p.vx = dt > 0 ? (p.x - ox) / dt : 0; p.vy = dt > 0 ? (p.y - oy) / dt : 0; // 實際速度，NPC 用來預判
 }
 
@@ -568,10 +562,13 @@ wss.on('connection', (ws) => {
       ws.send(JSON.stringify({
         t: 'welcome', id, room: room.name, world: WORLD, walls: room.walls, playerRadius: PLAYER.radius, maxHp: PLAYER.maxHp,
         bullet: { radius: BULLET.radius, maxBounces: BULLET.maxBounces }, pickupTypes: Pk.clientInfo(), pickupRadius: Pk.PICKUP.radius,
-        roundMs: ROUND.ms, zoneDps: ZONE.dps,
+        roundMs: ROUND.ms, zoneDps: ZONE.dps, moveSpeed: PLAYER.speed, speedMult: Pk.TYPES.speed.mult,
       }));
       broadcast(room, { t: 'event', text: `${player.name} 加入了房間` });
       ensureNpcs(room);
+    } else if (msg.t === 'ping') {
+      // 瀏覽器用來量來回延遲，好把自己的坦克位置跟伺服器對齊
+      if (Number.isFinite(msg.ct)) ws.send(JSON.stringify({ t: 'pong', ct: msg.ct }));
     } else if (msg.t === 'input' && player) {
       const i = player.input;
       i.up = !!msg.up; i.down = !!msg.down; i.left = !!msg.left; i.right = !!msg.right; i.fire = !!msg.fire;

@@ -21,6 +21,27 @@ let zoneDps = 10;
 const beamList = [];         // 雷射光束（顯示 0.25 秒）
 const boomList = [];         // 爆炸圈（飛彈、牆碎掉、牆重生）
 
+// 移動手感：自己的坦克在本機先動（Predict），其他玩家在收到的位置之間等速內插
+const pred = Predict.createPredictor();
+let predSnapAt = 0;          // 上次拿來校正的伺服器狀態
+let rtt = 100;               // 和伺服器來回一趟的時間（毫秒），每秒量一次
+let moveSpeed = 286, speedMult = 1.6;
+const posHist = new Map();   // 其他玩家：id -> 最近收到的位置 [{t, x, y}]
+const INTERP_MS = 60;        // 其他玩家畫在 60 毫秒前的位置，前後都有資料可以內插
+const seenBullets = new Set(); // 已經出過射擊聲的子彈
+let soundPrimed = false;     // 剛加入時畫面上原本就有的子彈不出聲
+
+// 音效：第一次點擊或按鍵後才能出聲；M 鍵或 🔊 按鈕切換靜音
+const muteBtn = document.getElementById('mute');
+function showMute() { if (muteBtn) muteBtn.textContent = window.Sfx && Sfx.isMuted() ? '🔇' : '🔊'; }
+function toggleMute() { if (!window.Sfx) return; Sfx.setMuted(!Sfx.isMuted()); Sfx.unlock(); showMute(); }
+if (muteBtn) muteBtn.addEventListener('click', toggleMute);
+showMute();
+['keydown', 'mousedown', 'touchstart'].forEach(ev => addEventListener(ev, () => window.Sfx && Sfx.unlock(), { capture: true }));
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyM' && !(document.activeElement && document.activeElement.tagName === 'INPUT')) toggleMute();
+});
+
 // 名字：記在瀏覽器裡，下次打開自動填上；第一次來就給一個隨機名字，可以自己改或按 🎲 換一個
 const NAME_KEY = 'battle.name';
 const nameInput = document.getElementById('name');
@@ -41,16 +62,54 @@ document.getElementById('join').addEventListener('submit', (e) => {
   ws = new WebSocket(serverUrl());
   let joined = false;
   addLog('連線中…（雲端伺服器若在休眠，第一次約需 1 分鐘喚醒）');
-  ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name, room }));
+  ws.onopen = () => { ws.send(JSON.stringify({ t: 'join', name, room })); ping(); };
+  pred.x = null; posHist.clear(); seenBullets.clear(); soundPrimed = false;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } if (msg.zoneDps) zoneDps = msg.zoneDps; addLog(`已加入房間「${msg.room}」`); }
-    else if (msg.t === 'state') { target = msg; targetAt = performance.now(); if (msg.walls) walls = msg.walls; onHits(msg.hits || [], msg.players); onBlasts(msg.beams || [], msg.booms || []); }
+    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } if (msg.zoneDps) zoneDps = msg.zoneDps; if (msg.moveSpeed) moveSpeed = msg.moveSpeed; if (msg.speedMult) speedMult = msg.speedMult; addLog(`已加入房間「${msg.room}」`); }
+    else if (msg.t === 'state') { target = msg; targetAt = performance.now(); if (msg.walls) walls = msg.walls; rememberPositions(msg.players, targetAt); playShotSounds(msg); onHits(msg.hits || [], msg.players); onBlasts(msg.beams || [], msg.booms || []); }
+    else if (msg.t === 'pong') { const sample = performance.now() - msg.ct; rtt = rtt * 0.7 + sample * 0.3; }
     else if (msg.t === 'event' || msg.t === 'error') addLog(msg.text);
   };
   ws.onclose = () => addLog(joined ? '連線中斷，請重新按「加入」' : '連不上伺服器，請稍後再按一次「加入」');
   canvas.focus();
 });
+
+// 量網路延遲：每秒送一次 ping
+function ping() { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'ping', ct: performance.now() })); }
+setInterval(ping, 1000);
+
+// 記下其他玩家每次收到的位置，畫的時候在兩筆之間內插
+function rememberPositions(players, at) {
+  const ids = new Set();
+  for (const p of players) {
+    ids.add(p.id);
+    let h = posHist.get(p.id);
+    if (!h || !p.alive) { h = []; posHist.set(p.id, h); }
+    h.push({ t: at, x: p.x, y: p.y });
+    if (h.length > 30) h.shift();
+  }
+  for (const id of posHist.keys()) if (!ids.has(id)) posHist.delete(id);
+}
+
+// 新出現的子彈和雷射：播射擊聲。自己的最大聲，別人的依距離變小
+function playShotSounds(msg) {
+  const me = shown.get(myId) || (msg.players.find(p => p.id === myId)) || { x: 480, y: 300 };
+  const volFor = (owner, x, y) => owner === myId ? 1 : Math.max(0.12, 0.45 * (1 - Math.hypot(x - me.x, y - me.y) / 1000));
+  const ids = new Set();
+  for (const b of msg.bullets) {
+    ids.add(b.id);
+    if (seenBullets.has(b.id)) continue;
+    seenBullets.add(b.id);
+    if (soundPrimed && window.Sfx) Sfx.fire(b.k || 'b', b.owner, volFor(b.owner, b.x, b.y));
+  }
+  for (const id of seenBullets) if (!ids.has(id)) seenBullets.delete(id);
+  if (soundPrimed && window.Sfx) {
+    for (const b of msg.beams || []) Sfx.fire('laser', b.owner, volFor(b.owner, b.x1, b.y1));
+    for (const b of msg.booms || []) if (!b.wall || b.wall === 1) Sfx.boom(b.wall ? 'wall' : 'missile', volFor(null, b.x, b.y) * 1.6);
+  }
+  soundPrimed = true;
+}
 
 // 伺服器網址：?server= 參數優先，其次 config.js，最後用網頁所在的主機
 function serverUrl() {
@@ -79,7 +138,7 @@ addEventListener('keydown', (e) => setKey(e, true));
 addEventListener('keyup', (e) => setKey(e, false));
 addEventListener('blur', () => { Object.assign(input, { up: false, down: false, left: false, right: false, fire: false }); sendInput(); });
 canvas.addEventListener('mousemove', (e) => {
-  const me = target && target.players.find(p => p.id === myId);
+  const me = shown.get(myId) || (target && target.players.find(p => p.id === myId));
   if (!me) return;
   const r = canvas.getBoundingClientRect();
   const mx = (e.clientX - r.left) * canvas.width / r.width;
@@ -153,15 +212,20 @@ function draw() {
     }
     ctx.beginPath(); ctx.arc(p.x, p.y, br, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
-  const follow = 1 - Math.exp(-frameDt * 18); // 不論螢幕更新率，跟上伺服器位置的速度都一樣
+  const follow = 1 - Math.exp(-frameDt * 18); // 其他玩家的砲管角度平滑跟上（不論螢幕更新率）
+  stepMyTank(now, frameDt);
 
   const ids = new Set();
   for (const p of target.players) {
     ids.add(p.id);
     let s = shown.get(p.id);
     if (!s || !p.alive) { s = { x: p.x, y: p.y, a: p.angle }; shown.set(p.id, s); }
-    s.x += (p.x - s.x) * follow; s.y += (p.y - s.y) * follow; // 平滑跟上伺服器位置
-    s.a += Physics.angleDiff(s.a, p.angle) * follow;          // 砲台角度也平滑跟上
+    if (p.id === myId && pred.x !== null) { s.x = pred.x; s.y = pred.y; } // 自己：本機先算好的位置，按鍵立刻反應
+    else { // 別人：畫 60 毫秒前的位置，在收到的兩筆之間等速內插，停下就停住
+      const at = Predict.sampleAt(posHist.get(p.id) || [], now - INTERP_MS);
+      if (at) { s.x = at.x; s.y = at.y; }
+    }
+    s.a += Physics.angleDiff(s.a, p.angle) * follow;          // 砲台角度平滑跟上
     if (!p.alive) continue;
     ctx.globalAlpha = 1;
     ctx.fillStyle = p.color || '#888';
@@ -235,6 +299,20 @@ function draw() {
   drawLog();
 }
 
+// 自己的坦克：先跟最新的伺服器位置校正，再依照按鍵往前走這一幀
+function stepMyTank(now, frameDt) {
+  const me = target.players.find(p => p.id === myId);
+  const frozen = target.round && target.round.phase === 'results'; // 結算時大家停住
+  if (!me || !me.alive || frozen || !world) { pred.x = null; return; }
+  if (pred.x === null) { Predict.reset(pred, me.x, me.y); predSnapAt = targetAt; }
+  if (predSnapAt !== targetAt) {
+    predSnapAt = targetAt;
+    Predict.reconcile(pred, me.x, me.y, targetAt, rtt + 20, world, walls, radius);
+  }
+  const boosted = me.fx && me.fx.speed > (now - targetAt) / 1000; // 加速道具還有效
+  Predict.step(pred, input, frameDt, moveSpeed * (boosted ? speedMult : 1), world, walls, radius, now);
+}
+
 // 收到命中事件：產生火花和飄字
 function onHits(hits, players) {
   const now = performance.now();
@@ -258,6 +336,10 @@ function onHits(hits, players) {
       }
     }
     if (h.target === myId && !h.blocked) { shakeUntil = now + 220; hurtUntil = now + 300; }
+    if (window.Sfx) { // 打中別人和被打中是不同的聲音
+      if (h.shooter === myId && h.target !== myId) Sfx.hitDealt(h.kill);
+      else if (h.target === myId) Sfx.hitTaken(h.kill, h.blocked);
+    }
   }
   if (fxList.length > 200) fxList.splice(0, fxList.length - 200);
 }

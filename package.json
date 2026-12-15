@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/physics-test.js && node test/sync-test.js && node test/npc-test.js && node test/pickups-test.js && node test/pickup-live-test.js && node test/modes-test.js && node test/modes-live-test.js"
+    "test": "node test/physics-test.js && node test/predict-test.js && node test/client-test.js && node test/sync-test.js && node test/npc-test.js && node test/pickups-test.js && node test/pickup-live-test.js && node test/modes-test.js && node test/modes-live-test.js"
   },
   "engines": { "node": ">=18" },
   "dependencies": {

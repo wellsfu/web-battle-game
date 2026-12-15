@@ -24,16 +24,19 @@
     <button type="button" id="reroll" title="換一個隨機名字">🎲</button>
     <input id="room" placeholder="房間名稱" value="lobby" maxlength="24">
     <button type="submit">加入</button>
+    <button type="button" id="mute" title="音效開關（M 鍵）">🔊</button>
   </form>
   <div id="wrap">
     <canvas id="c" width="960" height="600"></canvas>
     <div id="board"></div>
     <div id="log"></div>
   </div>
-  <div id="help">WASD 或方向鍵移動・滑鼠瞄準・按住左鍵射擊（子彈碰牆可反彈兩次）・血量歸零 3 秒後重生・灰色虛線框的是電腦 NPC・地圖上的彩色方塊是道具或武器，走過去就能撿・每局 2 分鐘，安全區會縮小，待在圈外會扣血・棕色的磚牆和木箱打得壞，碎掉 15 秒後重生</div>
+  <div id="help">WASD 或方向鍵移動・滑鼠瞄準・按住左鍵射擊（子彈碰牆可反彈兩次）・血量歸零 3 秒後重生・灰色虛線框的是電腦 NPC・地圖上的彩色方塊是道具或武器，走過去就能撿・每局 2 分鐘，安全區會縮小，待在圈外會扣血・棕色的磚牆和木箱打得壞，碎掉 15 秒後重生・按 M 或 🔊 切換音效</div>
   <script src="config.js"></script>
   <script src="physics.js"></script>
   <script src="names.js"></script>
+  <script src="predict.js"></script>
+  <script src="sound.js"></script>
   <script src="client.js"></script>
 </body>
 </html>
