@@ -14,7 +14,7 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
     const ws = new WebSocket(`ws://localhost:${PORT}/ws`);
     let state = null, myId = null, bulletRadius = null;
     const botBulletsSeen = new Set(), botPositions = [];
-    let gotHit = false;
+    let gotHit = false, scoreOk = null, botHits = 0;
     ws.on('open', () => ws.send(JSON.stringify({ t: 'join', name: 'Tester', room: 'npc-room' })));
     ws.on('message', (raw) => {
       const m = JSON.parse(raw);
@@ -24,6 +24,10 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
         const bot = m.players.find(p => p.bot);
         if (bot) botPositions.push([bot.x, bot.y]);
         const meNow = m.players.find(p => p.id === myId);
+        if (bot) {
+          botHits += (m.hits || []).filter(h => h.shooter === bot.id && h.target === myId && h.dmg > 0).length;
+          scoreOk = bot.score === botHits * 5 + (meNow ? meNow.deaths : 0) * 30;
+        }
         if (meNow && (meNow.hp < 100 || meNow.deaths > 0)) gotHit = true;
         for (const b of m.bullets) if (bot && b.owner === bot.id) botBulletsSeen.add(b.id);
       }
@@ -36,6 +40,7 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
     check(moved, 'NPC 會移動');
     check(botBulletsSeen.size > 0, `NPC 有對玩家開火（看到 ${botBulletsSeen.size} 發 NPC 子彈）`);
     check(gotHit, 'NPC 打得中站著不動的玩家');
+    check(scoreOk === true, `NPC 的分數 = 射中次數 ×5 + 打倒次數 ×30（射中 ${botHits} 次）`);
     ws.close(); await sleep(300);
 
     // 重新加入同名房間，應該是新房間，只有 1 個 NPC（舊的已清掉）

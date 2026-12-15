@@ -27,11 +27,13 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
     check(state && state.pickups.length > 0, `地圖上出現道具（${state && state.pickups.map(k => k.type).join(', ')}）`);
     check(maxSeen <= 4, `同時最多 4 個（看到最多 ${maxSeen} 個）`);
 
-    // 朝最近的道具走過去，最多 8 秒
+    // 朝道具走過去，最多 12 秒
     let picked = false;
-    for (let i = 0; i < 160 && !picked; i++) {
+    for (let i = 0; i < 240 && !picked; i++) {
       const me = state.players.find(p => p.id === myId);
-      const k = state.pickups.slice().sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0];
+      // 每 2 秒輪流換一個目標道具，免得一直卡在同一面牆後面
+      const sorted = state.pickups.slice().sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y));
+      const k = sorted[Math.floor(i / 40) % Math.max(1, sorted.length)];
       if (k) {
         const dx = k.x - me.x, dy = k.y - me.y;
         // 偶爾隨機走一下，避免被牆卡住

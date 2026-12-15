@@ -9,12 +9,12 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 function client(name) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://localhost:${PORT}/ws`);
-    const c = { ws, id: null, state: null, walls: [], events: [], sawBullet: false };
+    const c = { ws, id: null, state: null, walls: [], events: [], hits: [], sawBullet: false };
     ws.on('open', () => ws.send(JSON.stringify({ t: 'join', name, room: 'test-room' })));
     ws.on('message', (raw) => {
       const m = JSON.parse(raw);
       if (m.t === 'welcome') { c.id = m.id; c.walls = m.walls; resolve(c); }
-      if (m.t === 'state') { c.state = m; if (m.bullets.length) { c.sawBullet = true; c.lastBullet = m.bullets[0]; } }
+      if (m.t === 'state') { c.state = m; c.hits.push(...(m.hits || [])); if (m.bullets.length) { c.sawBullet = true; c.lastBullet = m.bullets[0]; } }
       if (m.t === 'event') c.events.push(m.text);
     });
     ws.on('error', reject);
@@ -32,7 +32,7 @@ function lineBlocked(a, b, walls) {
 
 (async () => {
   // 這段測兩位真人玩家之間的同步，先關掉 NPC 避免干擾
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT, NPC_PER_ROOM: '0' } });
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT, NPC_PER_ROOM: '0', PICKUP_INTERVAL_MS: '999999' } });
   srv.stdout.on('data', d => process.stdout.write('[server] ' + d));
   let ok = true;
   const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`); if (!cond) ok = false; };
@@ -81,7 +81,13 @@ function lineBlocked(a, b, walls) {
     const bState = find(B, B.id);
     const blocked = lineBlocked(find(A, A.id), bState, A.walls);
     if (blocked) console.log('ℹ️  兩人之間有牆擋住，略過扣血檢查');
-    else check(bState.hp < 100 || bState.deaths > 0, `B 被擊中扣血（hp=${bState.hp}，倒下 ${bState.deaths} 次）`);
+    else {
+      check(bState.hp < 100 || bState.deaths > 0, `B 被擊中扣血（hp=${bState.hp}，倒下 ${bState.deaths} 次）`);
+      const onB = B.hits.filter(h => h.shooter === A.id && h.target === B.id && h.dmg > 0);
+      check(onB.length > 0 && Number.isFinite(onB[0].x) && onB[0].score >= 5, `畫面收到命中事件（位置、傷害、得分，共 ${onB.length} 次）`);
+      const aScore = find(B, A.id).score, expected = onB.length * 5 + bState.deaths * 30;
+      check(aScore === expected, `計分正確：射中 ${onB.length} 次、打倒 ${bState.deaths} 次 → ${expected} 分（伺服器 ${aScore} 分）`);
+    }
     console.log('事件訊息：', B.events.join('｜'));
 
     // 離線同步

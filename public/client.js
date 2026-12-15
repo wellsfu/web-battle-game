@@ -14,6 +14,9 @@ const shown = new Map();    // id -> 畫面上目前顯示的位置（做平滑�
 const input = { up: false, down: false, left: false, right: false, fire: false, angle: 0 };
 let mouse = null;            // 滑鼠在畫布上的位置（畫準星用）
 const logs = [];
+const fxList = [];           // 命中動畫：火花、飄字
+const flashUntil = new Map(); // 被打中的玩家閃白到什麼時候
+let hitMarkUntil = 0, shakeUntil = 0, hurtUntil = 0;
 
 document.getElementById('join').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -27,7 +30,7 @@ document.getElementById('join').addEventListener('submit', (e) => {
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } addLog(`已加入房間「${msg.room}」`); }
-    else if (msg.t === 'state') { target = msg; targetAt = performance.now(); }
+    else if (msg.t === 'state') { target = msg; targetAt = performance.now(); onHits(msg.hits || [], msg.players); }
     else if (msg.t === 'event' || msg.t === 'error') addLog(msg.text);
   };
   ws.onclose = () => addLog(joined ? '連線中斷，請重新按「加入」' : '連不上伺服器，請稍後再按一次「加入」');
@@ -84,7 +87,12 @@ function draw() {
   const now = performance.now();
   const frameDt = Math.min((now - lastFrame) / 1000, 0.1);
   lastFrame = now;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (now < shakeUntil) { // 自己被打中時畫面輕微晃動
+    const k = (shakeUntil - now) / 220 * 5;
+    ctx.translate((Math.random() - 0.5) * k * 2, (Math.random() - 0.5) * k * 2);
+  }
   ctx.fillStyle = '#3a3f4d';
   for (const w of walls) ctx.fillRect(w.x, w.y, w.w, w.h);
   if (!target) {
@@ -134,6 +142,10 @@ function draw() {
     ctx.fillStyle = p.color;
     ctx.beginPath(); ctx.arc(s.x, s.y, radius, 0, Math.PI * 2); ctx.fill();
     if (p.id === myId) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
+    if ((flashUntil.get(p.id) || 0) > now) { // 被打中閃白
+      ctx.fillStyle = 'rgba(255,255,255,.75)';
+      ctx.beginPath(); ctx.arc(s.x, s.y, radius, 0, Math.PI * 2); ctx.fill();
+    }
     if (p.bot) { // NPC 用虛線外框區分
       ctx.setLineDash([4, 3]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(s.x, s.y, radius + 3, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
@@ -153,8 +165,18 @@ function draw() {
   const mine = shown.get(myId);
   if (mouse && mine) input.angle = Math.atan2(mouse.y - mine.y, mouse.x - mine.x);
 
+  drawHitFx(now);
+
   // 準星：顯示滑鼠瞄準的位置，砲台會慢慢轉過去
   if (mouse) {
+    if (now < hitMarkUntil) { // 自己的子彈打中人：準星外圍出現 X
+      ctx.strokeStyle = '#ffeb3b'; ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (const [sx, sy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        ctx.moveTo(mouse.x + sx * 9, mouse.y + sy * 9); ctx.lineTo(mouse.x + sx * 16, mouse.y + sy * 16);
+      }
+      ctx.stroke();
+    }
     ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(mouse.x, mouse.y, 7, 0, Math.PI * 2);
     ctx.moveTo(mouse.x - 11, mouse.y); ctx.lineTo(mouse.x - 4, mouse.y);
@@ -166,15 +188,72 @@ function draw() {
 
   const me = target.players.find(p => p.id === myId);
   if (me && me.alive) drawMyEffects(me);
+  if (now < hurtUntil) { // 自己被打中：畫面邊緣閃紅
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const g = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, canvas.height * 0.35, canvas.width / 2, canvas.height / 2, canvas.width * 0.65);
+    g.addColorStop(0, 'rgba(255,0,0,0)'); g.addColorStop(1, `rgba(255,0,0,${0.35 * (hurtUntil - now) / 300})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
   if (me && !me.alive) {
     ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#fff'; ctx.font = '28px sans-serif'; ctx.textAlign = 'center';
     ctx.fillText('你被擊倒了，即將重生…', canvas.width / 2, canvas.height / 2);
   }
-  board.innerHTML = '<b>擊倒 / 倒下</b><br>' + [...target.players]
-    .sort((a, b) => b.kills - a.kills)
-    .map(p => `<span style="color:${p.color}">●</span> ${escapeHtml(p.name)}${p.bot ? '（電腦）' : ''}：${p.kills} / ${p.deaths}`).join('<br>');
+  board.innerHTML = '<b>分數</b>（射中 +5・打倒 +30）<br>' + [...target.players]
+    .sort((a, b) => (b.score || 0) - (a.score || 0))
+    .map(p => `<span style="color:${p.color}">●</span> ${escapeHtml(p.name)}${p.bot ? '（電腦）' : ''}：<b>${p.score || 0}</b> 分　<small>擊倒 ${p.kills}・倒下 ${p.deaths}</small>`).join('<br>');
   drawLog();
+}
+
+// 收到命中事件：產生火花和飄字
+function onHits(hits, players) {
+  const now = performance.now();
+  const colorOf = new Map(players.map(p => [p.id, p.color]));
+  for (const h of hits) {
+    const color = colorOf.get(h.shooter) || '#ffd34d';
+    const sparks = [];
+    for (let i = 0; i < (h.kill ? 16 : 8); i++) {
+      const a = Math.random() * Math.PI * 2, v = 60 + Math.random() * (h.kill ? 180 : 110);
+      sparks.push({ vx: Math.cos(a) * v, vy: Math.sin(a) * v });
+    }
+    fxList.push({ kind: 'spark', x: h.x, y: h.y, color: h.blocked ? '#9fa8ff' : color, sparks, at: now, life: h.kill ? 550 : 350 });
+    const victim = shown.get(h.target) || { x: h.x, y: h.y };
+    fxList.push({ kind: 'text', x: victim.x, y: victim.y - radius - 18, text: h.blocked ? '擋下' : `-${h.dmg}`, color: h.blocked ? '#9fa8ff' : (h.dmg > 20 ? '#ffeb3b' : '#ff5252'), size: h.dmg > 20 ? 20 : 16, at: now, life: 700 });
+    if (!h.blocked) flashUntil.set(h.target, now + 120);
+    if (h.shooter === myId) {
+      hitMarkUntil = now + 180;
+      if (h.score > 0) {
+        const mine = shown.get(myId) || victim;
+        fxList.push({ kind: 'text', x: mine.x, y: mine.y - radius - 30, text: h.kill ? `擊倒！+${h.score}` : `+${h.score}`, color: '#ffd740', size: h.kill ? 22 : 16, at: now, life: h.kill ? 1100 : 750 });
+      }
+    }
+    if (h.target === myId && !h.blocked) { shakeUntil = now + 220; hurtUntil = now + 300; }
+  }
+  if (fxList.length > 200) fxList.splice(0, fxList.length - 200);
+}
+
+function drawHitFx(now) {
+  for (let i = fxList.length - 1; i >= 0; i--) {
+    const f = fxList[i], t = (now - f.at) / f.life;
+    if (t >= 1) { fxList.splice(i, 1); continue; }
+    const sec = (now - f.at) / 1000;
+    ctx.globalAlpha = 1 - t;
+    if (f.kind === 'spark') {
+      ctx.fillStyle = f.color;
+      for (const sp of f.sparks) {
+        ctx.beginPath(); ctx.arc(f.x + sp.vx * sec, f.y + sp.vy * sec, 2.2 * (1 - t) + 0.6, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; // 中心擴散的白圈
+      ctx.beginPath(); ctx.arc(f.x, f.y, 4 + t * 14, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      const scale = t < 0.15 ? 1 + (0.15 - t) * 3 : 1; // 剛出現時放大一下
+      ctx.font = `bold ${Math.round(f.size * scale)}px sans-serif`; ctx.textAlign = 'center';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.6)';
+      const y = f.y - t * 30;
+      ctx.strokeText(f.text, f.x, y); ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, y);
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 
 function roundRect(x, y, w, h, r) {

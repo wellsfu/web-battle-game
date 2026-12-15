@@ -39,6 +39,7 @@ const NPC = {
 // 道具出現間隔；測試時可用環境變數 PICKUP_INTERVAL_MS 縮短
 const PICKUP_INTERVAL = process.env.PICKUP_INTERVAL_MS ? [Number(process.env.PICKUP_INTERVAL_MS), Number(process.env.PICKUP_INTERVAL_MS)] : Pk.PICKUP.intervalMs;
 const MAX_HUMANS = 8;
+const SCORE = { hit: 5, kill: 30 }; // 射中扣到血 +5，打倒 +30（打倒那一發另外也算射中）
 const COLORS = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45'];
 
 // ---------- 靜態檔案 ----------
@@ -61,7 +62,7 @@ const rooms = new Map(); // roomName -> { players: Map, bullets: [], nextBulletI
 let nextPlayerId = 1;
 
 function getRoom(name) {
-  if (!rooms.has(name)) rooms.set(name, { name, players: new Map(), bullets: [], nextBulletId: 1, pickups: [], nextPickupId: 1, nextPickupAt: 0 });
+  if (!rooms.has(name)) rooms.set(name, { name, players: new Map(), bullets: [], nextBulletId: 1, pickups: [], nextPickupId: 1, nextPickupAt: 0, hits: [] });
   return rooms.get(name);
 }
 
@@ -183,7 +184,7 @@ function ensureNpcs(room) {
     const bot = {
       id, isBot: true, name: NPC.perRoom > 1 ? `NPC ${i + 1}` : 'NPC', color: NPC.color,
       input: { up: false, down: false, left: false, right: false, fire: false, angle: 0 },
-      lastShot: 0, kills: 0, deaths: 0, turret: 0, cooldownMs: NPC.cooldownMs,
+      lastShot: 0, kills: 0, deaths: 0, score: 0, turret: 0, cooldownMs: NPC.cooldownMs,
       ai: { targetId: null, retargetAt: 0, moveAt: 0, strafe: 1, aimErr: 0, errAt: 0, escapeUntil: 0, stuckCheckAt: 0, lastX: 0, lastY: 0 },
     };
     spawn(room, bot);
@@ -303,13 +304,19 @@ function tick(room, now, dt) {
     for (const p of room.players.values()) {
       if (!p.alive || p.id === b.owner) continue;
       if (Math.hypot(p.x - b.x, p.y - b.y) < PLAYER.radius + BULLET.radius) {
-        Pk.takeDamage(p, b.dmg, now); // 護盾期間不扣血，子彈一樣會被擋掉
+        const dealt = Pk.takeDamage(p, b.dmg, now); // 護盾期間不扣血，子彈一樣會被擋掉
+        const shooter = room.players.get(b.owner);
+        let gained = 0, kill = false;
+        if (dealt > 0) gained += SCORE.hit; // 被護盾擋下不算分
         if (p.hp <= 0) {
-          p.hp = 0; p.alive = false; p.deaths++; p.respawnAt = now + PLAYER.respawnMs;
-          const killer = room.players.get(b.owner);
-          if (killer) killer.kills++;
-          broadcast(room, { t: 'event', text: `${killer ? killer.name : '某人'} 擊倒了 ${p.name}` });
+          p.hp = 0; p.alive = false; p.deaths++; p.respawnAt = now + PLAYER.respawnMs; kill = true;
+          if (shooter) shooter.kills++;
+          gained += SCORE.kill;
+          broadcast(room, { t: 'event', text: `${shooter ? shooter.name : '某人'} 擊倒了 ${p.name}` });
         }
+        if (shooter) shooter.score += gained;
+        // 命中事件：畫面用來播火花、扣血數字和得分飄字
+        room.hits.push({ x: Math.round(b.x), y: Math.round(b.y), target: p.id, shooter: b.owner, dmg: dealt, blocked: dealt === 0, kill, score: shooter ? gained : 0 });
         return false;
       }
     }
@@ -322,9 +329,10 @@ function snapshot(room) {
     t: 'state',
     players: [...room.players.values()].map(p => ({
       id: p.id, name: p.name, color: p.color, bot: !!p.isBot, x: Math.round(p.x), y: Math.round(p.y),
-      angle: +p.turret.toFixed(3), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths,
+      angle: +p.turret.toFixed(3), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths, score: p.score,
       fx: p.alive ? Pk.effectsLeft(p, Date.now()) : {}, // 身上的道具效果和剩餘秒數
     })),
+    hits: room.hits.splice(0), // 上次廣播之後發生的命中
     pickups: room.pickups.map(k => ({ id: k.id, type: k.type, x: Math.round(k.x), y: Math.round(k.y) })),
     // 附上速度和反彈次數，讓瀏覽器能在兩次更新之間自己補算位置
     bullets: room.bullets.map(b => ({
@@ -372,7 +380,7 @@ wss.on('connection', (ws) => {
       player = {
         id, ws, name: String(msg.name || `玩家${id}`).slice(0, 12), color: COLORS[(id - 1) % COLORS.length],
         input: { up: false, down: false, left: false, right: false, fire: false, angle: 0 },
-        lastShot: 0, kills: 0, deaths: 0, turret: 0, effects: {},
+        lastShot: 0, kills: 0, deaths: 0, score: 0, turret: 0, effects: {},
       };
       spawn(room, player);
       room.players.set(id, player);
