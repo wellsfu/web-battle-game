@@ -20,7 +20,7 @@ const TICK_RATE = 30;        // 每秒模擬次數
 const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
 const PLAYER = { radius: 16, speed: 286, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // turnSpeed 只用在 NPC：每秒轉 240 度；玩家砲台直接對準滑鼠
-const BULLET = { radius: 2.5, speed: 419, damage: 20, lifeMs: 5460, cooldownMs: 154, maxBounces: 2 }; // 子彈每秒飛 419、最多 5.46 秒（射程約 2290）； // 玩家射擊間隔 154 毫秒（每秒約 6.5 發）
+const BULLET = { radius: 2.5, speed: 419, damage: 20, lifeMs: 11935, cooldownMs: 154, maxBounces: 2 }; // 子彈每秒飛 419、最多 11.9 秒（射程約 5000，但多半先撞第三次牆就消失）；玩家射擊間隔 154 毫秒（每秒約 6.5 發）
 // NPC：每個房間的電腦玩家數量（環境變數 NPC_PER_ROOM 可調，0 = 不要 NPC）
 const NPC = {
   perRoom: process.env.NPC_PER_ROOM !== undefined ? Number(process.env.NPC_PER_ROOM) : 1,

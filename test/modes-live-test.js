@@ -108,7 +108,8 @@ async function flameTest() {
       close = Math.hypot(dx, dy) < 90 && a.state.walls.every(w => !segHitsRect(p.x, p.y, q.x, q.y, w, 6));
       const wiggle = i % 25 < 4;
       send(a, wiggle ? { right: Math.random() < 0.5, left: Math.random() < 0.5, up: Math.random() < 0.5, down: Math.random() < 0.5 } : { right: dx > 3, left: dx < -3, down: dy > 3, up: dy < -3 });
-      send(b, { right: dx < -3, left: dx > 3, down: dy < -3, up: dy > 3 }); // 目標也往射手走，比較快碰頭
+      // 目標也往射手走，比較快碰頭；快靠近時目標先停，免得貼太近、火焰一噴出來同一刻就打中（畫面上看不到火焰）
+      send(b, Math.hypot(dx, dy) < 150 ? {} : { right: dx < -3, left: dx > 3, down: dy < -3, up: dy > 3 });
       await sleep(40);
     }
     send(a, {}); send(b, {});
