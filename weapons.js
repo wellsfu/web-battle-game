@@ -16,7 +16,7 @@ function laserTargets(x, y, a, len, players, selfId, hitR) {
     const t = (p.x - x) * dx + (p.y - y) * dy; // 投影在射線上的位置
     if (t < 0 || t > len) continue;
     const dist = Math.abs((p.x - x) * dy - (p.y - y) * dx); // 到射線的距離
-    if (dist <= hitR) out.push({ p, t });
+    if (dist <= (typeof hitR === 'function' ? hitR(p) : hitR)) out.push({ p, t }); // hitR 可以是數字，或依玩家給半徑（電腦比較胖）
   }
   return out.sort((u, v) => u.t - v.t).map(o => o.p);
 }

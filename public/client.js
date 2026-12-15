@@ -5,6 +5,7 @@ const board = document.getElementById('board');
 const logEl = document.getElementById('log');
 
 let ws = null, myId = null, world = null, walls = [], radius = 16, maxHp = 100;
+let playerR = 16;            // 玩家半徑（電腦另外由伺服器送來，比較胖）
 let target = null;          // 伺服器最新狀態
 let targetAt = 0;           // 收到最新狀態的時間
 let bulletCfg = { radius: 5, maxBounces: 2 };
@@ -66,7 +67,7 @@ document.getElementById('join').addEventListener('submit', (e) => {
   pred.x = null; posHist.clear(); seenBullets.clear(); soundPrimed = false;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } if (msg.zoneDps) zoneDps = msg.zoneDps; if (msg.moveSpeed) moveSpeed = msg.moveSpeed; if (msg.speedMult) speedMult = msg.speedMult; addLog(`已加入房間「${msg.room}」`); }
+    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; playerR = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } if (msg.zoneDps) zoneDps = msg.zoneDps; if (msg.moveSpeed) moveSpeed = msg.moveSpeed; if (msg.speedMult) speedMult = msg.speedMult; addLog(`已加入房間「${msg.room}」`); }
     else if (msg.t === 'state') { target = msg; targetAt = performance.now(); if (msg.walls) walls = msg.walls; rememberPositions(msg.players, targetAt); playShotSounds(msg); onHits(msg.hits || [], msg.players); onBlasts(msg.beams || [], msg.booms || []); }
     else if (msg.t === 'pong') { const sample = performance.now() - msg.ct; rtt = rtt * 0.7 + sample * 0.3; }
     else if (msg.t === 'event' || msg.t === 'error') addLog(msg.text);
@@ -227,6 +228,7 @@ function draw() {
     }
     s.a += Physics.angleDiff(s.a, p.angle) * follow;          // 砲台角度平滑跟上
     if (!p.alive) continue;
+    const radius = p.r || playerR; // 電腦比玩家胖 40%
     ctx.globalAlpha = 1;
     ctx.fillStyle = p.color || '#888';
     ctx.beginPath(); ctx.arc(s.x, s.y, radius, 0, Math.PI * 2); ctx.fill();
@@ -376,6 +378,7 @@ function roundRect(x, y, w, h, r) {
 
 // 玩家身上的效果：護盾畫成泡泡，其他效果在名字下方用小方塊加剩餘秒數表示
 function drawEffects(p, s) {
+  const radius = p.r || playerR;
   const fx = Object.entries(p.fx || {});
   if (p.wp) fx.unshift([p.wp.type, p.wp.ammo, true]); // 手上的武器排第一個，數字是剩餘彈藥
   if (!fx.length) return;

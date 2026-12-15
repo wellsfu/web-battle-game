@@ -41,6 +41,11 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
     check(botBulletsSeen.size > 0, `NPC 有對玩家開火（看到 ${botBulletsSeen.size} 發 NPC 子彈）`);
     check(gotHit, 'NPC 打得中站著不動的玩家');
     check(scoreOk === true, `NPC 的分數 = 射中次數 ×5 + 打倒次數 ×30（射中 ${botHits} 次）`);
+    const bot = bots[0], human = state.players.find(p => p.id === myId);
+    check(Math.abs(bot.r - 22.4) < 0.01 && human.r === 16, `NPC 比玩家胖 40%（半徑 ${bot.r}，玩家 ${human.r}）`);
+    const steps = botPositions.slice(1).map(([x, y], i) => Math.hypot(x - botPositions[i][0], y - botPositions[i][1])).filter(d => d > 0.5).sort((a, b) => a - b);
+    const mid = steps[Math.floor(steps.length * 0.5)] || 0; // 每次更新（1/30 秒）走的距離取中位數
+    check(steps.length > 10 && mid <= 7.8, `NPC 移動慢 25%（每次更新走 ${mid.toFixed(1)}，玩家是 9.5）`);
     ws.close(); await sleep(300);
 
     // 重新加入同名房間，應該是新房間，只有 1 個 NPC（舊的已清掉）

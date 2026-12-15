@@ -2,6 +2,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const WebSocket = require('ws');
+const { circleHitsRect } = require('../public/physics.js');
 const PORT = 3995;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 let ok = true;
@@ -32,7 +33,9 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
     for (let i = 0; i < 240 && !picked; i++) {
       const me = state.players.find(p => p.id === myId);
       // 每 2 秒輪流換一個目標道具，免得一直卡在同一面牆後面
-      const sorted = state.pickups.slice().sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y));
+      // 先挑中間沒有牆擋住的，再挑近的
+      const clear = (k) => { for (let t = 0; t <= 1; t += 0.05) { const x = me.x + (k.x - me.x) * t, y = me.y + (k.y - me.y) * t; if (state.walls.some(w => circleHitsRect(x, y, 18, w))) return 0; } return 1; };
+      const sorted = state.pickups.slice().sort((a, b) => (clear(b) - clear(a)) || (Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y)));
       const k = sorted[Math.floor(i / 40) % Math.max(1, sorted.length)];
       if (k) {
         const dx = k.x - me.x, dy = k.y - me.y;

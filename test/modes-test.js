@@ -52,6 +52,17 @@ check(m.vy > 0 && Math.abs(Math.hypot(m.vx, m.vy) - 100) < 1e-9, '追蹤飛彈�
 check(WEAPONS.missile.speed === 322, '追蹤飛彈速度 322（原本 230 再快 40%）');
 check(/cooldownMs: 154\b/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8')), '玩家射擊間隔 154 毫秒（射速 +30%）');
 
+// 變胖的電腦（半徑 22.4）還走得過所有牆縫：可以走的格子全部連在一起，地圖沒有被隔開的地方
+{
+  const Phys = require('../public/physics.js');
+  const ws = W.makeWalls(), R = 16 * 1.4 + 2, C = 10, GW = 96, GH = 60;
+  const free = (gx, gy) => { const x = gx * C + C / 2, y = gy * C + C / 2; return x >= R && y >= R && x <= 960 - R && y <= 600 - R && !ws.some(w => Phys.circleHitsRect(x, y, R, w)); };
+  const cells = []; for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) if (free(x, y)) cells.push(y * GW + x);
+  const seen = new Set([cells[0]]), q = [cells[0]];
+  while (q.length) { const c = q.pop(), x = c % GW, y = (c - x) / GW; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, n = ny * GW + nx; if (nx >= 0 && ny >= 0 && nx < GW && ny < GH && !seen.has(n) && free(nx, ny)) { seen.add(n); q.push(n); } } }
+  check(seen.size === cells.length, `變胖的電腦走得到地圖上每個空地（${seen.size}/${cells.length} 格連通）`);
+}
+
 // 隨機名字
 const { randomName } = require('../public/names.js');
 const names = Array.from({ length: 200 }, () => randomName());

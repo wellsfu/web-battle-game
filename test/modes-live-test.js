@@ -52,12 +52,20 @@ async function roundsTest() {
     // A 往離安全區中心最遠的角落跑
     const z = r0.zone;
     const goRight = z.x < 480, goDown = z.y < 300;
-    for (let i = 0; i < 90; i++) { send(a, { right: goRight, left: !goRight, down: goDown, up: !goDown }); await sleep(50); }
+    // 卡在牆角走不動時，往別的方向繞幾步再繼續
+    let lx = -1, ly = -1, stuck = 0, detour = 0, dir = null;
+    for (let i = 0; i < 90; i++) {
+      const p = me(a);
+      stuck = (Math.abs(p.x - lx) < 1 && Math.abs(p.y - ly) < 1) ? stuck + 1 : 0; lx = p.x; ly = p.y;
+      if (stuck >= 3 && !detour) { detour = 8; dir = Math.random() < 0.5 ? { right: goRight, down: !goDown, up: goDown, left: !goRight } : { down: goDown, right: !goRight, left: goRight, up: !goDown }; }
+      if (detour) { detour--; send(a, dir); } else send(a, { right: goRight, left: !goRight, down: goDown, up: !goDown });
+      await sleep(50);
+    }
     const zr = a.state.round.zone.r;
     check(zr < r0.zone.r, `安全區在縮小（${r0.zone.r} → ${zr}）`);
     const pa = me(a);
     const outside = Math.hypot(pa.x - a.state.round.zone.x, pa.y - a.state.round.zone.y) > zr;
-    check(outside && pa.hp < 100, `跑到圈外的玩家會扣血（血量 ${pa.hp}）`);
+    check(outside && pa.hp < 100, `跑到圈外的玩家會扣血（血量 ${pa.hp}，位置 ${pa.x},${pa.y}，圈心 ${a.state.round.zone.x},${a.state.round.zone.y} 半徑 ${zr}，${outside ? '圈外' : '圈內'}）`);
     // 等結算
     let res = null;
     for (let i = 0; i < 80 && !res; i++) { await sleep(50); if (a.state.round.phase === 'results') res = a.state.round; }
