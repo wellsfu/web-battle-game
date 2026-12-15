@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
+const { circleHitsRect, stepBullet } = require('./public/physics.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 // 允許連線的網頁來源，逗號分隔，例如 https://wellsfu.github.io
@@ -11,10 +12,10 @@ const PORT = Number(process.env.PORT) || 3000;
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
 const TICK_RATE = 30;        // 每秒模擬次數
-const SEND_RATE = 20;        // 每秒廣播狀態次數
+const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
 const PLAYER = { radius: 16, speed: 220, maxHp: 100, respawnMs: 3000 };
-const BULLET = { radius: 5, speed: 560, damage: 20, lifeMs: 1200, cooldownMs: 350 };
+const BULLET = { radius: 5, speed: 560, damage: 20, lifeMs: 2200, cooldownMs: 350, maxBounces: 2 };
 const WALLS = [
   { x: 200, y: 140, w: 40, h: 180 },
   { x: 720, y: 280, w: 40, h: 180 },
@@ -49,12 +50,6 @@ function getRoom(name) {
 }
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-
-function circleHitsRect(cx, cy, r, rect) {
-  const nx = clamp(cx, rect.x, rect.x + rect.w);
-  const ny = clamp(cy, rect.y, rect.y + rect.h);
-  return (cx - nx) ** 2 + (cy - ny) ** 2 < r * r;
-}
 
 function freeSpawn(room) {
   for (let i = 0; i < 50; i++) {
@@ -93,14 +88,13 @@ function tick(room, now, dt) {
       room.bullets.push({
         id: room.nextBulletId++, owner: p.id,
         x: p.x + Math.cos(a) * (PLAYER.radius + 6), y: p.y + Math.sin(a) * (PLAYER.radius + 6),
-        vx: Math.cos(a) * BULLET.speed, vy: Math.sin(a) * BULLET.speed, dieAt: now + BULLET.lifeMs,
+        vx: Math.cos(a) * BULLET.speed, vy: Math.sin(a) * BULLET.speed, dieAt: now + BULLET.lifeMs, bounces: 0,
       });
     }
   }
   room.bullets = room.bullets.filter(b => {
-    b.x += b.vx * dt; b.y += b.vy * dt;
-    if (now >= b.dieAt || b.x < 0 || b.y < 0 || b.x > WORLD.w || b.y > WORLD.h) return false;
-    if (WALLS.some(w => circleHitsRect(b.x, b.y, BULLET.radius, w))) return false;
+    if (now >= b.dieAt) return false;
+    if (!stepBullet(b, dt, WORLD, WALLS, BULLET.radius, BULLET.maxBounces)) return false; // 反彈超過次數就消失
     for (const p of room.players.values()) {
       if (!p.alive || p.id === b.owner) continue;
       if (Math.hypot(p.x - b.x, p.y - b.y) < PLAYER.radius + BULLET.radius) {
@@ -125,7 +119,10 @@ function snapshot(room) {
       id: p.id, name: p.name, color: p.color, x: Math.round(p.x), y: Math.round(p.y),
       angle: +p.input.angle.toFixed(2), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths,
     })),
-    bullets: room.bullets.map(b => ({ id: b.id, x: Math.round(b.x), y: Math.round(b.y) })),
+    // 附上速度和反彈次數，讓瀏覽器能在兩次更新之間自己補算位置
+    bullets: room.bullets.map(b => ({
+      id: b.id, x: +b.x.toFixed(1), y: +b.y.toFixed(1), vx: Math.round(b.vx), vy: Math.round(b.vy), bounces: b.bounces,
+    })),
   };
 }
 
@@ -172,7 +169,7 @@ wss.on('connection', (ws) => {
       };
       spawn(room, player);
       room.players.set(id, player);
-      ws.send(JSON.stringify({ t: 'welcome', id, room: room.name, world: WORLD, walls: WALLS, playerRadius: PLAYER.radius, maxHp: PLAYER.maxHp }));
+      ws.send(JSON.stringify({ t: 'welcome', id, room: room.name, world: WORLD, walls: WALLS, playerRadius: PLAYER.radius, maxHp: PLAYER.maxHp, bullet: { radius: BULLET.radius, maxBounces: BULLET.maxBounces } }));
       broadcast(room, { t: 'event', text: `${player.name} 加入了房間` });
     } else if (msg.t === 'input' && player) {
       const i = player.input;
@@ -196,7 +193,7 @@ setInterval(() => {
   last = now;
   for (const room of rooms.values()) tick(room, now, dt);
   sendAcc += dt;
-  if (sendAcc >= 1 / SEND_RATE) {
+  if (sendAcc >= 1 / SEND_RATE - 0.005) {
     sendAcc = 0;
     for (const room of rooms.values()) broadcast(room, snapshot(room));
   }

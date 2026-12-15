@@ -14,7 +14,7 @@ function client(name) {
     ws.on('message', (raw) => {
       const m = JSON.parse(raw);
       if (m.t === 'welcome') { c.id = m.id; c.walls = m.walls; resolve(c); }
-      if (m.t === 'state') { c.state = m; if (m.bullets.length) c.sawBullet = true; }
+      if (m.t === 'state') { c.state = m; if (m.bullets.length) { c.sawBullet = true; c.lastBullet = m.bullets[0]; } }
       if (m.t === 'event') c.events.push(m.text);
     });
     ws.on('error', reject);
@@ -66,6 +66,8 @@ function lineBlocked(a, b, walls) {
     }
     send(A, {}); await sleep(300);
     check(B.sawBullet, 'B 看得到 A 射出的子彈');
+    const lb = B.lastBullet || {};
+    check(Number.isFinite(lb.vx) && Number.isFinite(lb.vy) && Number.isFinite(lb.bounces), '子彈資料含速度與反彈次數（瀏覽器補畫用）');
     const bState = find(B, B.id);
     const blocked = lineBlocked(find(A, A.id), bState, A.walls);
     if (blocked) console.log('ℹ️  兩人之間有牆擋住，略過扣血檢查');

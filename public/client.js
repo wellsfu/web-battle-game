@@ -6,6 +6,9 @@ const logEl = document.getElementById('log');
 
 let ws = null, myId = null, world = null, walls = [], radius = 16, maxHp = 100;
 let target = null;          // 伺服器最新狀態
+let targetAt = 0;           // 收到最新狀態的時間
+let bulletCfg = { radius: 5, maxBounces: 2 };
+let lastFrame = performance.now();
 const shown = new Map();    // id -> 畫面上目前顯示的位置（做平滑插值）
 const input = { up: false, down: false, left: false, right: false, fire: false, angle: 0 };
 const logs = [];
@@ -21,8 +24,8 @@ document.getElementById('join').addEventListener('submit', (e) => {
   ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name, room }));
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; addLog(`已加入房間「${msg.room}」`); }
-    else if (msg.t === 'state') target = msg;
+    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; addLog(`已加入房間「${msg.room}」`); }
+    else if (msg.t === 'state') { target = msg; targetAt = performance.now(); }
     else if (msg.t === 'event' || msg.t === 'error') addLog(msg.text);
   };
   ws.onclose = () => addLog(joined ? '連線中斷，請重新按「加入」' : '連不上伺服器，請稍後再按一次「加入」');
@@ -75,6 +78,9 @@ setInterval(sendInput, 50); // 也定時送，讓瞄準角度持續更新
 // ---------- 繪圖 ----------
 function draw() {
   requestAnimationFrame(draw);
+  const now = performance.now();
+  const frameDt = Math.min((now - lastFrame) / 1000, 0.1);
+  lastFrame = now;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#3a3f4d';
   for (const w of walls) ctx.fillRect(w.x, w.y, w.w, w.h);
@@ -83,15 +89,22 @@ function draw() {
     ctx.fillText('輸入名字和房間後按「加入」', canvas.width / 2, canvas.height / 2);
     return drawLog();
   }
+  // 子彈：用伺服器給的位置和速度，算出「此刻」應該在哪（含反彈），每一幀都畫，不會一格一格跳
+  const since = Math.min((now - targetAt) / 1000, 0.15);
   ctx.fillStyle = '#ffd34d';
-  for (const b of target.bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 5, 0, Math.PI * 2); ctx.fill(); }
+  for (const b of target.bullets) {
+    const p = { x: b.x, y: b.y, vx: b.vx || 0, vy: b.vy || 0, bounces: b.bounces || 0 };
+    if (window.Physics && since > 0 && !Physics.stepBullet(p, since, world, walls, bulletCfg.radius, bulletCfg.maxBounces)) continue;
+    ctx.beginPath(); ctx.arc(p.x, p.y, bulletCfg.radius, 0, Math.PI * 2); ctx.fill();
+  }
+  const follow = 1 - Math.exp(-frameDt * 18); // 不論螢幕更新率，跟上伺服器位置的速度都一樣
 
   const ids = new Set();
   for (const p of target.players) {
     ids.add(p.id);
     let s = shown.get(p.id);
     if (!s || !p.alive) { s = { x: p.x, y: p.y }; shown.set(p.id, s); }
-    s.x += (p.x - s.x) * 0.35; s.y += (p.y - s.y) * 0.35; // 平滑跟上伺服器位置
+    s.x += (p.x - s.x) * follow; s.y += (p.y - s.y) * follow; // 平滑跟上伺服器位置
     if (!p.alive) continue;
     ctx.globalAlpha = 1;
     ctx.fillStyle = p.color;

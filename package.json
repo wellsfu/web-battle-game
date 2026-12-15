@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/sync-test.js"
+    "test": "node test/physics-test.js && node test/sync-test.js"
   },
   "engines": { "node": ">=18" },
   "dependencies": {
