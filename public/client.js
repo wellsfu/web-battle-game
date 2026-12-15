@@ -17,9 +17,9 @@ const logs = [];
 const fxList = [];           // 命中動畫：火花、飄字
 const flashUntil = new Map(); // 被打中的玩家閃白到什麼時候
 let hitMarkUntil = 0, shakeUntil = 0, hurtUntil = 0;
-let zoneDps = 10, mineBlast = 75;
+let zoneDps = 10;
 const beamList = [];         // 雷射光束（顯示 0.25 秒）
-const boomList = [];         // 爆炸圈（地雷、飛彈、牆碎掉）
+const boomList = [];         // 爆炸圈（飛彈、牆碎掉、牆重生）
 
 // 名字：記在瀏覽器裡，下次打開自動填上；第一次來就給一個隨機名字，可以自己改或按 🎲 換一個
 const NAME_KEY = 'battle.name';
@@ -44,7 +44,7 @@ document.getElementById('join').addEventListener('submit', (e) => {
   ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name, room }));
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } if (msg.zoneDps) zoneDps = msg.zoneDps; if (msg.mineBlast) mineBlast = msg.mineBlast; addLog(`已加入房間「${msg.room}」`); }
+    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } if (msg.zoneDps) zoneDps = msg.zoneDps; addLog(`已加入房間「${msg.room}」`); }
     else if (msg.t === 'state') { target = msg; targetAt = performance.now(); if (msg.walls) walls = msg.walls; onHits(msg.hits || [], msg.players); onBlasts(msg.beams || [], msg.booms || []); }
     else if (msg.t === 'event' || msg.t === 'error') addLog(msg.text);
   };
@@ -136,7 +136,6 @@ function draw() {
     ctx.textBaseline = 'alphabetic';
   }
   drawZone(now);
-  drawMines(now);
   // 子彈：用伺服器給的位置和速度，算出「此刻」應該在哪（含反彈），每一幀都畫，不會一格一格跳
   const since = Math.min((now - targetAt) / 1000, 0.15);
   const colorOf = new Map(target.players.map(p => [p.id, p.color]));
@@ -145,6 +144,7 @@ function draw() {
     const br = b.r || bulletCfg.radius;
     if (window.Physics && since > 0 && !Physics.stepBullet(p, since, world, walls, br, b.mb ?? bulletCfg.maxBounces)) continue;
     if (b.k === 'm') { drawMissile(p, colorOf.get(b.owner)); continue; }
+    if (b.k === 'f') { drawFlame(p, br, now, b.id); continue; }
     ctx.fillStyle = colorOf.get(b.owner) || '#ffd34d'; // 子彈顏色跟射擊的玩家一樣
     ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1;
     if (b.pw) { // 強力子彈：外圍加黃色光暈
@@ -347,7 +347,7 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// ---------- 牆、安全區、地雷、雷射、爆炸 ----------
+// ---------- 牆、安全區、火焰、雷射、爆炸 ----------
 function drawWalls() {
   for (const g of (target && target.broken) || []) { // 被打碎的牆：虛線框加重生倒數
     ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(200,160,120,.45)'; ctx.lineWidth = 1.5;
@@ -395,15 +395,15 @@ function drawZone(now) {
   ctx.restore();
 }
 
-function drawMines(now) {
-  for (const m of target.mines || []) {
-    const mine = m.owner === myId;
-    ctx.globalAlpha = mine ? 1 : 0.35; // 別人的地雷比較難看到
-    ctx.fillStyle = '#5d4037'; ctx.beginPath(); ctx.arc(m.x, m.y, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ff7043'; ctx.lineWidth = 2; ctx.stroke();
-    if (m.armed && Math.floor(now / 300) % 2 === 0) { ctx.fillStyle = '#ff1744'; ctx.beginPath(); ctx.arc(m.x, m.y, 3, 0, Math.PI * 2); ctx.fill(); }
-    if (mine) { ctx.setLineDash([3, 5]); ctx.strokeStyle = 'rgba(255,112,67,.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(m.x, m.y, mineBlast, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); }
-  }
+// 火焰：橘黃色的火團，外圈半透明，會閃爍
+function drawFlame(p, r, now, id) {
+  const flick = 1 + Math.sin(now / 40 + id) * 0.2;
+  ctx.globalAlpha = 0.35; ctx.fillStyle = '#ff3d00';
+  ctx.beginPath(); ctx.arc(p.x, p.y, r * 1.8 * flick, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 0.85; ctx.fillStyle = '#ff9100';
+  ctx.beginPath(); ctx.arc(p.x, p.y, r * flick, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffea00';
+  ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.45, 0, Math.PI * 2); ctx.fill();
   ctx.globalAlpha = 1;
 }
 

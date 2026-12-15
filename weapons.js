@@ -1,9 +1,10 @@
 // 武器：撿到武器道具後，射擊改用這把武器，彈藥用完就換回原本的槍；被打倒時武器會掉。
 const WEAPONS = {
-  shotgun: { name: '散彈槍', label: '散', color: '#a1887f', ammo: 8, cooldownMs: 550, pellets: 6, spread: 0.5, dmg: 12, speed: 420, lifeMs: 550, r: 2 },
-  laser:   { name: '穿牆雷射', label: '雷', color: '#ff1744', ammo: 6, cooldownMs: 700, dmg: 35, length: 1100, width: 8 },
-  missile: { name: '追蹤飛彈', label: '飛', color: '#b388ff', ammo: 5, cooldownMs: 800, dmg: 40, speed: 230, turnRate: 2.6, lifeMs: 5000, r: 4 },
-  mine:    { name: '地雷', label: '地', color: '#ff7043', ammo: 3, cooldownMs: 500, dmg: 55, armMs: 800, trigger: 34, blast: 75, lifeMs: 30000 },
+  shotgun: { name: '散彈槍', label: '散', color: '#a1887f', ammo: 16, cooldownMs: 550, pellets: 6, spread: 0.5, dmg: 12, speed: 420, lifeMs: 550, r: 2 },
+  laser:   { name: '穿牆雷射', label: '雷', color: '#ff1744', ammo: 12, cooldownMs: 700, dmg: 35, length: 1100, width: 8 },
+  missile: { name: '追蹤飛彈', label: '飛', color: '#b388ff', ammo: 10, cooldownMs: 800, dmg: 40, speed: 322, turnRate: 2.6, lifeMs: 5000, r: 4 },
+  // 火焰槍：按住連續噴火，每 0.08 秒噴一團火（1 格燃料），短距離扇形、撞牆就熄、不反彈
+  flame:   { name: '火焰槍', label: '火', color: '#ff6d00', ammo: 150, cooldownMs: 80, dmg: 4, speed: 300, spread: 0.3, lifeMs: 420, r: 6 },
 };
 
 // 雷射：從 (x,y) 沿角度 a 射出長度 len 的直線，穿過牆和人，回傳被打中的玩家（由近到遠）

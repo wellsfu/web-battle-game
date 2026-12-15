@@ -32,12 +32,14 @@ const rank = Z.ranking([{ id: 1, score: 50, kills: 1, deaths: 0 }, { id: 2, scor
 check(rank.map(p => p.id).join() === '2,3,1', '排名：分數高在前，同分比擊倒多');
 
 // 武器
-check(['shotgun', 'laser', 'missile', 'mine'].every(k => Pk.TYPES[k] && Pk.TYPES[k].weapon), '四種武器都是道具');
+check(['shotgun', 'laser', 'missile', 'flame'].every(k => Pk.TYPES[k] && Pk.TYPES[k].weapon), '四種武器都是道具');
 const p = { hp: 100, effects: {} };
 Pk.applyPickup(p, 'laser', 0, 100);
 check(p.weapon && p.weapon.type === 'laser' && p.weapon.ammo === WEAPONS.laser.ammo, '撿到武器會換武器、彈藥滿');
-Pk.applyPickup(p, 'mine', 0, 100);
-check(p.weapon.type === 'mine' && p.weapon.ammo === 3, '再撿另一把會換掉');
+Pk.applyPickup(p, 'flame', 0, 100);
+check(p.weapon.type === 'flame' && p.weapon.ammo === 150, '再撿另一把會換掉');
+check(!Pk.TYPES.mine && !WEAPONS.mine, '地雷已經拿掉');
+check(WEAPONS.shotgun.ammo === 16 && WEAPONS.laser.ammo === 12 && WEAPONS.missile.ammo === 10, '武器彈藥加倍：散彈 16、雷射 12、飛彈 10');
 const players = [{ id: 1, x: 0, y: 0, alive: true }, { id: 2, x: 300, y: 5, alive: true }, { id: 3, x: 100, y: -10, alive: true }, { id: 4, x: 200, y: 80, alive: true }];
 const hit = laserTargets(0, 0, 0, 1000, players, 1, 20);
 check(hit.map(q => q.id).join() === '3,2', '雷射穿過所有人，由近到遠，偏太遠的不會中');
@@ -46,6 +48,9 @@ check(end.x === 960 && end.y === 100, '雷射停在場地邊緣');
 const m = { x: 0, y: 0, vx: 100, vy: 0 };
 steerMissile(m, { x: 0, y: 100 }, 0.1, 2.6);
 check(m.vy > 0 && Math.abs(Math.hypot(m.vx, m.vy) - 100) < 1e-9, '追蹤飛彈轉向目標，速度不變');
+
+check(WEAPONS.missile.speed === 322, '追蹤飛彈速度 322（原本 230 再快 40%）');
+check(/cooldownMs: 154\b/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8')), '玩家射擊間隔 154 毫秒（射速 +30%）');
 
 // 隨機名字
 const { randomName } = require('../public/names.js');

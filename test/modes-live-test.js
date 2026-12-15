@@ -71,6 +71,67 @@ async function roundsTest() {
   srv.kill();
 }
 
+// 走去撿地圖上的道具，直到手上有武器（最多 20 秒）
+async function grabWeapon(a) {
+  let wp = null;
+  for (let i = 0; i < 400 && !wp; i++) {
+    const p = me(a);
+    // 先挑中間沒有牆擋住的，再挑近的
+    const clear = (k) => a.state.walls.every(w => !segHitsRect(p.x, p.y, k.x, k.y, w, 18));
+    const sorted = a.state.pickups.slice().sort((u, v) => (clear(v) - clear(u)) || (Math.hypot(u.x - p.x, u.y - p.y) - Math.hypot(v.x - p.x, v.y - p.y)));
+    const k = sorted[Math.floor(i / 40) % Math.max(1, sorted.length)];
+    if (k) {
+      const wiggle = i % 20 < 4, dx = wiggle ? Math.random() - 0.5 : k.x - p.x, dy = wiggle ? Math.random() - 0.5 : k.y - p.y;
+      send(a, { right: dx > (wiggle ? 0 : 3), left: dx < (wiggle ? 0 : -3), down: dy > (wiggle ? 0 : 3), up: dy < (wiggle ? 0 : -3) });
+    }
+    await sleep(50);
+    wp = me(a).wp;
+  }
+  send(a, {});
+  return wp;
+}
+
+async function flameTest() {
+  // 只出火焰槍道具
+  const port = 3990, srv = startServer(port, { PICKUP_ONLY: 'flame', PICKUP_INTERVAL_MS: '300' });
+  try {
+    await sleep(500);
+    const a = await client(port, 'Fire', 'flame-room'), b = await client(port, 'Burn', 'flame-room');
+    await sleep(1200);
+    const wp = await grabWeapon(a);
+    check(wp && wp.type === 'flame' && wp.ammo === 150, `撿到火焰槍，燃料 150（${JSON.stringify(wp)}）`);
+    if (!wp) return;
+    // 走到目標旁邊（90 以內、中間沒有牆）
+    let close = false;
+    for (let i = 0; i < 200 && !close; i++) {
+      const p = me(a), q = me(b), dx = q.x - p.x, dy = q.y - p.y;
+      close = Math.hypot(dx, dy) < 90 && a.state.walls.every(w => !segHitsRect(p.x, p.y, q.x, q.y, w, 6));
+      const wiggle = i % 25 < 4;
+      send(a, wiggle ? { right: Math.random() < 0.5, left: Math.random() < 0.5, up: Math.random() < 0.5, down: Math.random() < 0.5 } : { right: dx > 3, left: dx < -3, down: dy > 3, up: dy < -3 });
+      send(b, { right: dx < -3, left: dx > 3, down: dy < -3, up: dy > 3 }); // 目標也往射手走，比較快碰頭
+      await sleep(40);
+    }
+    send(a, {}); send(b, {});
+    if (!close) { console.log('ℹ️ 走不到目標旁邊，略過火焰傷害檢查'); a.ws.close(); b.ws.close(); return; }
+    await sleep(100);
+    const hp0 = me(b).hp, fuel0 = me(a).wp.ammo;
+    let sawFlame = false;
+    for (let i = 0; i < 25; i++) {
+      const p = me(a), q = me(b);
+      send(a, { fire: true, angle: Math.atan2(q.y - p.y, q.x - p.x) });
+      if (a.state.bullets.some(x => x.k === 'f')) sawFlame = true;
+      await sleep(40);
+    }
+    send(a, {}); await sleep(300);
+    const hp1 = me(b).alive ? me(b).hp : 0, fuel1 = me(a).wp ? me(a).wp.ammo : 0;
+    check(sawFlame, '按住會連續噴出火焰');
+    check(hp1 <= hp0 - 8, `火焰持續燒傷近距離的目標（血量 ${hp0} → ${hp1}）`);
+    check(fuel0 - fuel1 >= 8, `燃料隨噴火減少（${fuel0} → ${fuel1}）`);
+    a.ws.close(); b.ws.close();
+  } catch (e) { console.error(e); ok = false; }
+  srv.kill();
+}
+
 async function laserTest() {
   // 只出雷射道具，每 0.3 秒一個
   const port = 3993, srv = startServer(port, { PICKUP_ONLY: 'laser', PICKUP_INTERVAL_MS: '300' });
@@ -78,20 +139,8 @@ async function laserTest() {
     await sleep(500);
     const a = await client(port, 'Laser', 'laser-room'), b = await client(port, 'Target', 'laser-room');
     await sleep(1200);
-    let wp = null;
-    for (let i = 0; i < 300 && !wp; i++) {
-      const p = me(a);
-      const sorted = a.state.pickups.slice().sort((u, v) => Math.hypot(u.x - p.x, u.y - p.y) - Math.hypot(v.x - p.x, v.y - p.y));
-      const k = sorted[Math.floor(i / 40) % Math.max(1, sorted.length)];
-      if (k) {
-        const wiggle = i % 20 < 4, dx = wiggle ? Math.random() - 0.5 : k.x - p.x, dy = wiggle ? Math.random() - 0.5 : k.y - p.y;
-        send(a, { right: dx > (wiggle ? 0 : 3), left: dx < (wiggle ? 0 : -3), down: dy > (wiggle ? 0 : 3), up: dy < (wiggle ? 0 : -3) });
-      }
-      await sleep(50);
-      wp = me(a).wp;
-    }
-    send(a, {});
-    check(wp && wp.type === 'laser' && wp.ammo === 6, `撿到穿牆雷射，彈藥 6 發（${JSON.stringify(wp)}）`);
+    const wp = await grabWeapon(a);
+    check(wp && wp.type === 'laser' && wp.ammo === 12, `撿到穿牆雷射，彈藥 12 發（${JSON.stringify(wp)}）`);
     if (!wp) return;
     await sleep(100);
     const hp0 = me(b).hp, pa = me(a), pb = me(b);
@@ -100,7 +149,7 @@ async function laserTest() {
     const hpB = me(b).hp;
     check(a.beams.length >= 1, '畫面收到雷射光束');
     check(hpB <= hp0 - 35, `雷射打中目標（血量 ${hp0} → ${hpB}，隔牆也打得到）`);
-    check(me(a).wp && me(a).wp.ammo === 5, `開一槍彈藥少一發（剩 ${me(a).wp && me(a).wp.ammo}）`);
+    check(me(a).wp && me(a).wp.ammo === 11, `開一槍彈藥少一發（剩 ${me(a).wp && me(a).wp.ammo}）`);
     a.ws.close(); b.ws.close();
   } catch (e) { console.error(e); ok = false; }
   srv.kill();
@@ -189,6 +238,7 @@ async function occupiedTest() {
 (async () => {
   await roundsTest();
   await laserTest();
+  await flameTest();
   await wallTest();
   await occupiedTest();
   console.log(ok ? '\n新玩法連線測試全部通過' : '\n新玩法連線測試有失敗');

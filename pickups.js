@@ -17,7 +17,7 @@ const TYPES = {
   power:  { name: '強力子彈', label: '強', color: '#ffeb3b', durMs: 8000,  weight: 13, mult: 2 },
 };
 // 武器道具：撿到就換武器（彈藥見 weapons.js）
-const WEAPON_WEIGHTS = { shotgun: 10, laser: 8, missile: 8, mine: 8 };
+const WEAPON_WEIGHTS = { shotgun: 10, laser: 8, missile: 8, flame: 8 };
 for (const [k, w] of Object.entries(WEAPONS)) {
   TYPES[k] = { name: w.name, label: w.label, color: w.color, durMs: 0, weight: WEAPON_WEIGHTS[k], weapon: true, ammo: w.ammo };
 }
