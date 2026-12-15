@@ -15,7 +15,7 @@ const TICK_RATE = 30;        // 每秒模擬次數
 const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
 const PLAYER = { radius: 16, speed: 220, maxHp: 100, respawnMs: 3000 };
-const BULLET = { radius: 5, speed: 560, damage: 20, lifeMs: 2200, cooldownMs: 350, maxBounces: 2 };
+const BULLET = { radius: 5, speed: 380, damage: 20, lifeMs: 3000, cooldownMs: 200, maxBounces: 2 };
 const WALLS = [
   { x: 200, y: 140, w: 40, h: 180 },
   { x: 720, y: 280, w: 40, h: 180 },
