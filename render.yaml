@@ -1,0 +1,13 @@
+# Render 部署設定（Blueprint）。在 Render 用這個 repo 建立 Blueprint 時會讀這個檔案。
+services:
+  - type: web
+    name: web-battle-game-server
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      # 允許連線的網頁來源，例如 https://wellsfu.github.io（不要加結尾斜線和 repo 路徑）
+      - key: ALLOWED_ORIGINS
+        sync: false

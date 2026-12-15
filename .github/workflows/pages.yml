@@ -1,0 +1,42 @@
+# 推送到 main 時，把 public/ 資料夾發布到 GitHub Pages。
+# 遊戲伺服器網址來自 repo 的變數 GAME_SERVER_URL（Settings → Secrets and variables → Actions → Variables）。
+name: 發布網頁到 GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: 寫入遊戲伺服器網址
+        env:
+          GAME_SERVER_URL: ${{ vars.GAME_SERVER_URL }}
+        run: |
+          node -e "require('fs').writeFileSync('public/config.js', 'window.GAME_CONFIG = ' + JSON.stringify({ serverUrl: process.env.GAME_SERVER_URL || '' }) + ';\n')"
+          cat public/config.js
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

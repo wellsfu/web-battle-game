@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>即時對戰雛形</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; background: #14161c; color: #e8e8e8; font-family: system-ui, "Noto Sans TC", sans-serif; display: flex; flex-direction: column; align-items: center; }
+    h1 { font-size: 20px; margin: 12px 0 6px; }
+    #join { display: flex; gap: 8px; margin: 8px 0; }
+    #join input, #join button { font-size: 15px; padding: 6px 10px; border-radius: 6px; border: 1px solid #444; background: #22252e; color: #eee; }
+    #join button { background: #3b6ef5; border-color: #3b6ef5; cursor: pointer; }
+    #wrap { position: relative; }
+    canvas { background: #1d2029; border: 1px solid #333; border-radius: 6px; display: block; }
+    #board { position: absolute; top: 8px; right: 8px; background: rgba(0,0,0,.45); padding: 6px 10px; border-radius: 6px; font-size: 13px; min-width: 140px; }
+    #log { position: absolute; bottom: 8px; left: 8px; font-size: 13px; color: #ccc; pointer-events: none; }
+    #help { font-size: 13px; color: #9aa; margin: 8px 0 16px; }
+  </style>
+</head>
+<body>
+  <h1>即時對戰雛形</h1>
+  <form id="join">
+    <input id="name" placeholder="你的名字" maxlength="12">
+    <input id="room" placeholder="房間名稱" value="lobby" maxlength="24">
+    <button type="submit">加入</button>
+  </form>
+  <div id="wrap">
+    <canvas id="c" width="960" height="600"></canvas>
+    <div id="board"></div>
+    <div id="log"></div>
+  </div>
+  <div id="help">WASD 或方向鍵移動・滑鼠瞄準・按住左鍵射擊・血量歸零 3 秒後重生</div>
+  <script src="config.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>

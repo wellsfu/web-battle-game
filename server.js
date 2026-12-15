@@ -1,0 +1,208 @@
+// 即時多人對戰雛形：伺服器權威（server-authoritative）
+// 客戶端只送「輸入」，所有移動、碰撞、傷害都在伺服器計算，再廣播狀態給同房間的玩家。
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+
+const PORT = Number(process.env.PORT) || 3000;
+// 允許連線的網頁來源，逗號分隔，例如 https://wellsfu.github.io
+// 沒設定時不檢查（本機開發用）
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
+const TICK_RATE = 30;        // 每秒模擬次數
+const SEND_RATE = 20;        // 每秒廣播狀態次數
+const WORLD = { w: 960, h: 600 };
+const PLAYER = { radius: 16, speed: 220, maxHp: 100, respawnMs: 3000 };
+const BULLET = { radius: 5, speed: 560, damage: 20, lifeMs: 1200, cooldownMs: 350 };
+const WALLS = [
+  { x: 200, y: 140, w: 40, h: 180 },
+  { x: 720, y: 280, w: 40, h: 180 },
+  { x: 420, y: 80, w: 120, h: 30 },
+  { x: 420, y: 490, w: 120, h: 30 },
+  { x: 440, y: 270, w: 80, h: 60 },
+];
+const COLORS = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45'];
+
+// ---------- 靜態檔案 ----------
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const server = http.createServer((req, res) => {
+  const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (urlPath === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+  const file = path.normalize(path.join(PUBLIC_DIR, urlPath === '/' ? 'index.html' : urlPath));
+  if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.end(data);
+  });
+});
+
+// ---------- 遊戲邏輯 ----------
+const rooms = new Map(); // roomName -> { players: Map, bullets: [], nextBulletId }
+let nextPlayerId = 1;
+
+function getRoom(name) {
+  if (!rooms.has(name)) rooms.set(name, { name, players: new Map(), bullets: [], nextBulletId: 1 });
+  return rooms.get(name);
+}
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function circleHitsRect(cx, cy, r, rect) {
+  const nx = clamp(cx, rect.x, rect.x + rect.w);
+  const ny = clamp(cy, rect.y, rect.y + rect.h);
+  return (cx - nx) ** 2 + (cy - ny) ** 2 < r * r;
+}
+
+function freeSpawn(room) {
+  for (let i = 0; i < 50; i++) {
+    const x = 40 + Math.random() * (WORLD.w - 80);
+    const y = 40 + Math.random() * (WORLD.h - 80);
+    if (WALLS.some(w => circleHitsRect(x, y, PLAYER.radius + 4, w))) continue;
+    let near = false;
+    for (const p of room.players.values()) if (p.alive && Math.hypot(p.x - x, p.y - y) < 120) near = true;
+    if (!near) return { x, y };
+  }
+  return { x: 60, y: 60 };
+}
+
+function spawn(room, p) {
+  Object.assign(p, freeSpawn(room), { hp: PLAYER.maxHp, alive: true, respawnAt: 0 });
+}
+
+function movePlayer(p, dt) {
+  let dx = (p.input.right ? 1 : 0) - (p.input.left ? 1 : 0);
+  let dy = (p.input.down ? 1 : 0) - (p.input.up ? 1 : 0);
+  if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; }
+  // 分軸移動，撞牆時只擋住該軸，可以貼牆滑動
+  const nx = clamp(p.x + dx * PLAYER.speed * dt, PLAYER.radius, WORLD.w - PLAYER.radius);
+  if (!WALLS.some(w => circleHitsRect(nx, p.y, PLAYER.radius, w))) p.x = nx;
+  const ny = clamp(p.y + dy * PLAYER.speed * dt, PLAYER.radius, WORLD.h - PLAYER.radius);
+  if (!WALLS.some(w => circleHitsRect(p.x, ny, PLAYER.radius, w))) p.y = ny;
+}
+
+function tick(room, now, dt) {
+  for (const p of room.players.values()) {
+    if (!p.alive) { if (now >= p.respawnAt) spawn(room, p); continue; }
+    movePlayer(p, dt);
+    if (p.input.fire && now - p.lastShot >= BULLET.cooldownMs) {
+      p.lastShot = now;
+      const a = p.input.angle;
+      room.bullets.push({
+        id: room.nextBulletId++, owner: p.id,
+        x: p.x + Math.cos(a) * (PLAYER.radius + 6), y: p.y + Math.sin(a) * (PLAYER.radius + 6),
+        vx: Math.cos(a) * BULLET.speed, vy: Math.sin(a) * BULLET.speed, dieAt: now + BULLET.lifeMs,
+      });
+    }
+  }
+  room.bullets = room.bullets.filter(b => {
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (now >= b.dieAt || b.x < 0 || b.y < 0 || b.x > WORLD.w || b.y > WORLD.h) return false;
+    if (WALLS.some(w => circleHitsRect(b.x, b.y, BULLET.radius, w))) return false;
+    for (const p of room.players.values()) {
+      if (!p.alive || p.id === b.owner) continue;
+      if (Math.hypot(p.x - b.x, p.y - b.y) < PLAYER.radius + BULLET.radius) {
+        p.hp -= BULLET.damage;
+        if (p.hp <= 0) {
+          p.hp = 0; p.alive = false; p.deaths++; p.respawnAt = now + PLAYER.respawnMs;
+          const killer = room.players.get(b.owner);
+          if (killer) killer.kills++;
+          broadcast(room, { t: 'event', text: `${killer ? killer.name : '某人'} 擊倒了 ${p.name}` });
+        }
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+function snapshot(room) {
+  return {
+    t: 'state',
+    players: [...room.players.values()].map(p => ({
+      id: p.id, name: p.name, color: p.color, x: Math.round(p.x), y: Math.round(p.y),
+      angle: +p.input.angle.toFixed(2), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths,
+    })),
+    bullets: room.bullets.map(b => ({ id: b.id, x: Math.round(b.x), y: Math.round(b.y) })),
+  };
+}
+
+function broadcast(room, msg) {
+  const data = JSON.stringify(msg);
+  for (const p of room.players.values()) if (p.ws.readyState === 1) p.ws.send(data);
+}
+
+// ---------- 連線 ----------
+function originAllowed(origin) {
+  if (ALLOWED_ORIGINS.length === 0) return true;
+  return ALLOWED_ORIGINS.includes(String(origin || '').replace(/\/+$/, ''));
+}
+const wss = new WebSocketServer({
+  server, path: '/ws',
+  verifyClient: ({ origin }, done) => {
+    if (originAllowed(origin)) return done(true);
+    console.log(`拒絕來源：${origin}`);
+    done(false, 403, 'Origin not allowed');
+  },
+});
+// 定時 ping，讓雲端主機的代理不會把閒置連線切斷，也順便清掉斷線的玩家
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) { ws.terminate(); continue; }
+    ws.isAlive = false; ws.ping();
+  }
+}, 25000);
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+  let player = null, room = null;
+  ws.on('message', (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (msg.t === 'join' && !player) {
+      room = getRoom(String(msg.room || 'lobby').slice(0, 24));
+      if (room.players.size >= 8) return ws.send(JSON.stringify({ t: 'error', text: '房間已滿（最多 8 人）' }));
+      const id = nextPlayerId++;
+      player = {
+        id, ws, name: String(msg.name || `玩家${id}`).slice(0, 12), color: COLORS[(id - 1) % COLORS.length],
+        input: { up: false, down: false, left: false, right: false, fire: false, angle: 0 },
+        lastShot: 0, kills: 0, deaths: 0,
+      };
+      spawn(room, player);
+      room.players.set(id, player);
+      ws.send(JSON.stringify({ t: 'welcome', id, room: room.name, world: WORLD, walls: WALLS, playerRadius: PLAYER.radius, maxHp: PLAYER.maxHp }));
+      broadcast(room, { t: 'event', text: `${player.name} 加入了房間` });
+    } else if (msg.t === 'input' && player) {
+      const i = player.input;
+      i.up = !!msg.up; i.down = !!msg.down; i.left = !!msg.left; i.right = !!msg.right; i.fire = !!msg.fire;
+      if (Number.isFinite(msg.angle)) i.angle = msg.angle;
+    }
+  });
+  ws.on('close', () => {
+    if (!player) return;
+    room.players.delete(player.id);
+    broadcast(room, { t: 'event', text: `${player.name} 離開了房間` });
+    if (room.players.size === 0) rooms.delete(room.name);
+  });
+});
+
+// ---------- 遊戲迴圈 ----------
+let last = Date.now(), sendAcc = 0;
+setInterval(() => {
+  const now = Date.now();
+  const dt = Math.min((now - last) / 1000, 0.1);
+  last = now;
+  for (const room of rooms.values()) tick(room, now, dt);
+  sendAcc += dt;
+  if (sendAcc >= 1 / SEND_RATE) {
+    sendAcc = 0;
+    for (const room of rooms.values()) broadcast(room, snapshot(room));
+  }
+}, 1000 / TICK_RATE);
+
+server.listen(PORT, () => {
+  console.log(`遊戲伺服器啟動：http://localhost:${PORT}`);
+  console.log(ALLOWED_ORIGINS.length ? `只接受來源：${ALLOWED_ORIGINS.join(', ')}` : '未設定 ALLOWED_ORIGINS，接受所有來源（本機開發用）');
+});
