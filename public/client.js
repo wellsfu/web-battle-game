@@ -199,9 +199,9 @@ function draw() {
     ctx.fillStyle = '#fff'; ctx.font = '28px sans-serif'; ctx.textAlign = 'center';
     ctx.fillText('你被擊倒了，即將重生…', canvas.width / 2, canvas.height / 2);
   }
-  board.innerHTML = '<b>分數</b>（射中 +5・打倒 +30）<br>' + [...target.players]
+  board.innerHTML = '<b>總分</b>（射中 +5・打倒 +30）<br>' + [...target.players]
     .sort((a, b) => (b.score || 0) - (a.score || 0))
-    .map(p => `<span style="color:${p.color}">●</span> ${escapeHtml(p.name)}${p.bot ? '（電腦）' : ''}：<b>${p.score || 0}</b> 分　<small>擊倒 ${p.kills}・倒下 ${p.deaths}</small>`).join('<br>');
+    .map(p => `<span style="color:${p.color}">●</span> ${escapeHtml(p.name)}${p.bot ? '（電腦）' : ''}：<b>${p.score || 0}</b> 分`).join('<br>');
   drawLog();
 }
 
