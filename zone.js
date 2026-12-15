@@ -1,11 +1,11 @@
 // 局制與縮圈：每局固定時間，安全區先維持一段時間，再慢慢縮到最小，最後一段時間維持最小。
 const ROUND = {
-  ms: Number(process.env.ROUND_MS) || 180000,       // 每局 3 分鐘
+  ms: Number(process.env.ROUND_MS) || 120000,       // 每局 2 分鐘
   resultsMs: Number(process.env.RESULTS_MS) || 8000, // 結算畫面 8 秒後開新局
 };
 const ZONE = {
-  holdFrac: 0.2,  // 前 20%（36 秒）不縮
-  endFrac: 0.9,   // 縮到 90%（第 162 秒）時到最小
+  holdFrac: 0.2,  // 前 20%（24 秒）不縮
+  endFrac: 0.9,   // 縮到 90%（第 108 秒）時到最小
   endR: 110,      // 最小半徑
   dps: 10,        // 圈外每秒扣 10 血（護盾擋不住）
 };
