@@ -115,13 +115,17 @@ function draw() {
     ctx.fillStyle = p.color;
     ctx.beginPath(); ctx.arc(s.x, s.y, radius, 0, Math.PI * 2); ctx.fill();
     if (p.id === myId) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
+    if (p.bot) { // NPC 用虛線外框區分
+      ctx.setLineDash([4, 3]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(s.x, s.y, radius + 3, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    }
     const a = s.a; // 砲台方向由伺服器決定（有轉動速度）
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
     ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x + Math.cos(a) * (radius + 10), s.y + Math.sin(a) * (radius + 10)); ctx.stroke();
     ctx.fillStyle = '#300'; ctx.fillRect(s.x - 20, s.y - radius - 14, 40, 5);
     ctx.fillStyle = '#4caf50'; ctx.fillRect(s.x - 20, s.y - radius - 14, 40 * p.hp / maxHp, 5);
     ctx.fillStyle = '#ddd'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(p.name, s.x, s.y + radius + 14);
+    ctx.fillText(p.bot ? `${p.name}（電腦）` : p.name, s.x, s.y + radius + 14);
   }
   for (const id of shown.keys()) if (!ids.has(id)) shown.delete(id);
 
@@ -148,7 +152,7 @@ function draw() {
   }
   board.innerHTML = '<b>擊倒 / 倒下</b><br>' + [...target.players]
     .sort((a, b) => b.kills - a.kills)
-    .map(p => `<span style="color:${p.color}">●</span> ${escapeHtml(p.name)}：${p.kills} / ${p.deaths}`).join('<br>');
+    .map(p => `<span style="color:${p.color}">●</span> ${escapeHtml(p.name)}${p.bot ? '（電腦）' : ''}：${p.kills} / ${p.deaths}`).join('<br>');
   drawLog();
 }
 

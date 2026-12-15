@@ -31,7 +31,8 @@ function lineBlocked(a, b, walls) {
 }
 
 (async () => {
-  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT } });
+  // 這段測兩位真人玩家之間的同步，先關掉 NPC 避免干擾
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT, NPC_PER_ROOM: '0' } });
   srv.stdout.on('data', d => process.stdout.write('[server] ' + d));
   let ok = true;
   const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`); if (!cond) ok = false; };

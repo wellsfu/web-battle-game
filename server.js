@@ -15,7 +15,7 @@ const TICK_RATE = 30;        // 每秒模擬次數
 const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
 const PLAYER = { radius: 16, speed: 220, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // 砲台每秒轉 240 度
-const BULLET = { radius: 5, speed: 260, damage: 20, lifeMs: 4400, cooldownMs: 200, maxBounces: 2 };
+const BULLET = { radius: 2.5, speed: 260, damage: 20, lifeMs: 4400, cooldownMs: 200, maxBounces: 2 };
 const WALLS = [
   { x: 200, y: 140, w: 40, h: 180 },
   { x: 720, y: 280, w: 40, h: 180 },
@@ -23,6 +23,16 @@ const WALLS = [
   { x: 420, y: 490, w: 120, h: 30 },
   { x: 440, y: 270, w: 80, h: 60 },
 ];
+// NPC：每個房間的電腦玩家數量（環境變數 NPC_PER_ROOM 可調，0 = 不要 NPC）
+const NPC = {
+  perRoom: process.env.NPC_PER_ROOM !== undefined ? Number(process.env.NPC_PER_ROOM) : 1,
+  cooldownMs: 600,          // 射擊間隔比玩家慢（玩家 200 毫秒）
+  aimError: 0.12,           // 瞄準誤差（弧度，約 ±7 度）
+  range: 650,               // 目標在這個距離內才開火
+  retargetMs: [3000, 6000], // 每隔 3–6 秒隨機換一個目標
+  color: '#b0b0b0',
+};
+const MAX_HUMANS = 8;
 const COLORS = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45'];
 
 // ---------- 靜態檔案 ----------
@@ -78,13 +88,57 @@ function movePlayer(p, dt) {
   if (!WALLS.some(w => circleHitsRect(p.x, ny, PLAYER.radius, w))) p.y = ny;
 }
 
+const rand = (a, b) => a + Math.random() * (b - a);
+const humansIn = (room) => [...room.players.values()].filter(p => !p.isBot);
+
+// 有真人在房間時才放 NPC 進來
+function ensureNpcs(room) {
+  const bots = [...room.players.values()].filter(p => p.isBot);
+  for (let i = bots.length; i < NPC.perRoom; i++) {
+    const id = nextPlayerId++;
+    const bot = {
+      id, isBot: true, name: NPC.perRoom > 1 ? `NPC ${i + 1}` : 'NPC', color: NPC.color,
+      input: { up: false, down: false, left: false, right: false, fire: false, angle: 0 },
+      lastShot: 0, kills: 0, deaths: 0, turret: 0, cooldownMs: NPC.cooldownMs,
+      ai: { targetId: null, retargetAt: 0, moveAt: 0, aimErr: 0 },
+    };
+    spawn(room, bot);
+    room.players.set(id, bot);
+    broadcast(room, { t: 'event', text: `${bot.name} 加入了房間` });
+  }
+}
+
+// NPC 的大腦：只改 input，移動、轉砲台、射擊都跟玩家走同一套規則
+function thinkNpc(room, bot, now) {
+  const ai = bot.ai, inp = bot.input;
+  let target = room.players.get(ai.targetId);
+  if (!target || !target.alive || target.id === bot.id || now >= ai.retargetAt) {
+    const choices = [...room.players.values()].filter(p => p.alive && p.id !== bot.id);
+    target = choices.length ? choices[Math.floor(Math.random() * choices.length)] : null;
+    ai.targetId = target ? target.id : null;
+    ai.retargetAt = now + rand(...NPC.retargetMs);
+  }
+  if (now >= ai.moveAt) { // 每 0.6–1.5 秒換一個走動方向，有時候停下來
+    const dirs = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+    const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)];
+    inp.right = dx > 0; inp.left = dx < 0; inp.down = dy > 0; inp.up = dy < 0;
+    ai.aimErr = rand(-NPC.aimError, NPC.aimError);
+    ai.moveAt = now + rand(600, 1500);
+  }
+  if (!target) { inp.fire = false; return; }
+  inp.angle = Math.atan2(target.y - bot.y, target.x - bot.x) + ai.aimErr;
+  const aligned = Math.abs(Math.atan2(Math.sin(inp.angle - bot.turret), Math.cos(inp.angle - bot.turret))) < 0.2;
+  inp.fire = aligned && Math.hypot(target.x - bot.x, target.y - bot.y) < NPC.range;
+}
+
 function tick(room, now, dt) {
+  for (const p of room.players.values()) if (p.isBot && p.alive) thinkNpc(room, p, now);
   for (const p of room.players.values()) {
     if (!p.alive) { if (now >= p.respawnAt) spawn(room, p); continue; }
     movePlayer(p, dt);
     // 砲台以固定速度轉向滑鼠方向，不會瞬間對準
     p.turret = rotateToward(p.turret, p.input.angle, PLAYER.turnSpeed * dt);
-    if (p.input.fire && now - p.lastShot >= BULLET.cooldownMs) {
+    if (p.input.fire && now - p.lastShot >= (p.cooldownMs || BULLET.cooldownMs)) {
       p.lastShot = now;
       const a = p.turret; // 子彈沿著砲台目前的方向射出
       room.bullets.push({
@@ -118,7 +172,7 @@ function snapshot(room) {
   return {
     t: 'state',
     players: [...room.players.values()].map(p => ({
-      id: p.id, name: p.name, color: p.color, x: Math.round(p.x), y: Math.round(p.y),
+      id: p.id, name: p.name, color: p.color, bot: !!p.isBot, x: Math.round(p.x), y: Math.round(p.y),
       angle: +p.turret.toFixed(3), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths,
     })),
     // 附上速度和反彈次數，讓瀏覽器能在兩次更新之間自己補算位置
@@ -130,7 +184,7 @@ function snapshot(room) {
 
 function broadcast(room, msg) {
   const data = JSON.stringify(msg);
-  for (const p of room.players.values()) if (p.ws.readyState === 1) p.ws.send(data);
+  for (const p of room.players.values()) if (p.ws && p.ws.readyState === 1) p.ws.send(data);
 }
 
 // ---------- 連線 ----------
@@ -162,7 +216,7 @@ wss.on('connection', (ws) => {
     try { msg = JSON.parse(raw); } catch { return; }
     if (msg.t === 'join' && !player) {
       room = getRoom(String(msg.room || 'lobby').slice(0, 24));
-      if (room.players.size >= 8) return ws.send(JSON.stringify({ t: 'error', text: '房間已滿（最多 8 人）' }));
+      if (humansIn(room).length >= MAX_HUMANS) return ws.send(JSON.stringify({ t: 'error', text: `房間已滿（最多 ${MAX_HUMANS} 人）` }));
       const id = nextPlayerId++;
       player = {
         id, ws, name: String(msg.name || `玩家${id}`).slice(0, 12), color: COLORS[(id - 1) % COLORS.length],
@@ -173,6 +227,7 @@ wss.on('connection', (ws) => {
       room.players.set(id, player);
       ws.send(JSON.stringify({ t: 'welcome', id, room: room.name, world: WORLD, walls: WALLS, playerRadius: PLAYER.radius, maxHp: PLAYER.maxHp, bullet: { radius: BULLET.radius, maxBounces: BULLET.maxBounces } }));
       broadcast(room, { t: 'event', text: `${player.name} 加入了房間` });
+      ensureNpcs(room);
     } else if (msg.t === 'input' && player) {
       const i = player.input;
       i.up = !!msg.up; i.down = !!msg.down; i.left = !!msg.left; i.right = !!msg.right; i.fire = !!msg.fire;
@@ -183,7 +238,7 @@ wss.on('connection', (ws) => {
     if (!player) return;
     room.players.delete(player.id);
     broadcast(room, { t: 'event', text: `${player.name} 離開了房間` });
-    if (room.players.size === 0) rooms.delete(room.name);
+    if (humansIn(room).length === 0) rooms.delete(room.name); // 沒有真人就連同 NPC 一起關掉房間
   });
 });
 
