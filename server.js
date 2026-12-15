@@ -15,8 +15,8 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
 const TICK_RATE = 30;        // 每秒模擬次數
 const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
-const PLAYER = { radius: 16, speed: 220, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // 砲台每秒轉 240 度
-const BULLET = { radius: 2.5, speed: 260, damage: 20, lifeMs: 4400, cooldownMs: 200, maxBounces: 2 };
+const PLAYER = { radius: 16, speed: 286, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // 砲台每秒轉 240 度
+const BULLET = { radius: 2.5, speed: 299, damage: 20, lifeMs: 7650, cooldownMs: 200, maxBounces: 2 };
 const WALLS = [
   { x: 200, y: 140, w: 40, h: 180 },
   { x: 720, y: 280, w: 40, h: 180 },

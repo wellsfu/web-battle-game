@@ -19,8 +19,8 @@ check(Pk.shotAngles(p, now + 1000, 0).length === 3, '三向散射：一次三發
 check(Pk.shotAngles(p, now + 5001, 0).length === 1, '三向散射 5 秒後結束');
 
 Pk.applyPickup(p, 'speed', now, 100);
-check(Math.abs(Pk.moveSpeed(p, now + 1000, 220) - 352) < 1e-9, '加速：移動速度 ×1.6');
-check(Pk.moveSpeed(p, now + 8001, 220) === 220, '加速 8 秒後結束');
+check(Math.abs(Pk.moveSpeed(p, now + 1000, 286) - 457.6) < 1e-9, '加速：移動速度 ×1.6');
+check(Pk.moveSpeed(p, now + 8001, 286) === 286, '加速 8 秒後結束');
 
 Pk.applyPickup(p, 'power', now, 100);
 check(Pk.bulletDamage(p, now + 1000, 20) === 40, '強力子彈：傷害 ×2');
