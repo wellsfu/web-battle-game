@@ -63,6 +63,9 @@ check(/cooldownMs: 154\b/.test(require('fs').readFileSync(require('path').join(_
   check(seen.size === cells.length, `變胖的電腦走得到地圖上每個空地（${seen.size}/${cells.length} 格連通）`);
 }
 
+// 一般子彈最多反彈 4 次
+check(/maxBounces: 4 \}/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8')), '一般子彈最多反彈 4 次，第 5 次撞牆才消失');
+
 // 隨機名字
 const { randomName } = require('../public/names.js');
 const names = Array.from({ length: 200 }, () => randomName());
