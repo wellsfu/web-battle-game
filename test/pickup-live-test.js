@@ -23,7 +23,7 @@ const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`)
       if (m.t === 'event') events.push(m.text);
     });
     await sleep(2500);
-    check(types && Object.keys(types).length === 6, '伺服器送來 6 種道具的說明');
+    check(types && Object.keys(types).length === 10, '伺服器送來 10 種道具的說明（6 種效果 + 4 種武器）');
     check(state && state.pickups.length > 0, `地圖上出現道具（${state && state.pickups.map(k => k.type).join(', ')}）`);
     check(maxSeen <= 4, `同時最多 4 個（看到最多 ${maxSeen} 個）`);
 

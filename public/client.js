@@ -17,6 +17,9 @@ const logs = [];
 const fxList = [];           // 命中動畫：火花、飄字
 const flashUntil = new Map(); // 被打中的玩家閃白到什麼時候
 let hitMarkUntil = 0, shakeUntil = 0, hurtUntil = 0;
+let zoneDps = 10, mineBlast = 75;
+const beamList = [];         // 雷射光束（顯示 0.25 秒）
+const boomList = [];         // 爆炸圈（地雷、飛彈、牆碎掉）
 
 document.getElementById('join').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -29,8 +32,8 @@ document.getElementById('join').addEventListener('submit', (e) => {
   ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name, room }));
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } addLog(`已加入房間「${msg.room}」`); }
-    else if (msg.t === 'state') { target = msg; targetAt = performance.now(); onHits(msg.hits || [], msg.players); }
+    if (msg.t === 'welcome') { joined = true; myId = msg.id; world = msg.world; walls = msg.walls; radius = msg.playerRadius; maxHp = msg.maxHp; if (msg.bullet) bulletCfg = msg.bullet; if (msg.pickupTypes) { pickupTypes = msg.pickupTypes; pickupRadius = msg.pickupRadius || 12; } if (msg.zoneDps) zoneDps = msg.zoneDps; if (msg.mineBlast) mineBlast = msg.mineBlast; addLog(`已加入房間「${msg.room}」`); }
+    else if (msg.t === 'state') { target = msg; targetAt = performance.now(); if (msg.walls) walls = msg.walls; onHits(msg.hits || [], msg.players); onBlasts(msg.beams || [], msg.booms || []); }
     else if (msg.t === 'event' || msg.t === 'error') addLog(msg.text);
   };
   ws.onclose = () => addLog(joined ? '連線中斷，請重新按「加入」' : '連不上伺服器，請稍後再按一次「加入」');
@@ -100,8 +103,7 @@ function draw() {
     const k = (shakeUntil - now) / 220 * 5;
     ctx.translate((Math.random() - 0.5) * k * 2, (Math.random() - 0.5) * k * 2);
   }
-  ctx.fillStyle = '#3a3f4d';
-  for (const w of walls) ctx.fillRect(w.x, w.y, w.w, w.h);
+  drawWalls();
   if (!target) {
     ctx.fillStyle = '#889'; ctx.font = '18px sans-serif'; ctx.textAlign = 'center';
     ctx.fillText('輸入名字和房間後按「加入」', canvas.width / 2, canvas.height / 2);
@@ -121,19 +123,23 @@ function draw() {
     ctx.fillText(info.label, k.x, k.y + 1);
     ctx.textBaseline = 'alphabetic';
   }
+  drawZone(now);
+  drawMines(now);
   // 子彈：用伺服器給的位置和速度，算出「此刻」應該在哪（含反彈），每一幀都畫，不會一格一格跳
   const since = Math.min((now - targetAt) / 1000, 0.15);
   const colorOf = new Map(target.players.map(p => [p.id, p.color]));
   for (const b of target.bullets) {
     const p = { x: b.x, y: b.y, vx: b.vx || 0, vy: b.vy || 0, bounces: b.bounces || 0 };
-    if (window.Physics && since > 0 && !Physics.stepBullet(p, since, world, walls, bulletCfg.radius, bulletCfg.maxBounces)) continue;
+    const br = b.r || bulletCfg.radius;
+    if (window.Physics && since > 0 && !Physics.stepBullet(p, since, world, walls, br, b.mb ?? bulletCfg.maxBounces)) continue;
+    if (b.k === 'm') { drawMissile(p, colorOf.get(b.owner)); continue; }
     ctx.fillStyle = colorOf.get(b.owner) || '#ffd34d'; // 子彈顏色跟射擊的玩家一樣
     ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1;
     if (b.pw) { // 強力子彈：外圍加黃色光暈
       ctx.save(); ctx.fillStyle = 'rgba(255,235,59,.45)';
-      ctx.beginPath(); ctx.arc(p.x, p.y, bulletCfg.radius + 3, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      ctx.beginPath(); ctx.arc(p.x, p.y, br + 3, 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
-    ctx.beginPath(); ctx.arc(p.x, p.y, bulletCfg.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(p.x, p.y, br, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
   const follow = 1 - Math.exp(-frameDt * 18); // 不論螢幕更新率，跟上伺服器位置的速度都一樣
 
@@ -173,6 +179,7 @@ function draw() {
   if (mouse && mine) input.angle = Math.atan2(mouse.y - mine.y, mouse.x - mine.x);
   sendAngleIfChanged(now);
 
+  drawBlasts(now);
   drawHitFx(now);
 
   // 準星：顯示滑鼠瞄準的位置，砲台會慢慢轉過去
@@ -196,18 +203,21 @@ function draw() {
 
   const me = target.players.find(p => p.id === myId);
   if (me && me.alive) drawMyEffects(me);
+  const round = target.round;
+  if (round) drawRoundHud(round, me, now);
   if (now < hurtUntil) { // 自己被打中：畫面邊緣閃紅
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const g = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, canvas.height * 0.35, canvas.width / 2, canvas.height / 2, canvas.width * 0.65);
     g.addColorStop(0, 'rgba(255,0,0,0)'); g.addColorStop(1, `rgba(255,0,0,${0.35 * (hurtUntil - now) / 300})`);
     ctx.fillStyle = g; ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
-  if (me && !me.alive) {
+  if (round && round.phase === 'results') drawResults(round);
+  else if (me && !me.alive) {
     ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#fff'; ctx.font = '28px sans-serif'; ctx.textAlign = 'center';
     ctx.fillText('你被擊倒了，即將重生…', canvas.width / 2, canvas.height / 2);
   }
-  board.innerHTML = '<b>總分</b>（射中 +5・打倒 +30）<br>' + [...target.players]
+  board.innerHTML = (round ? `<b>第 ${round.n} 局</b>　` : '') + '<b>總分</b>（射中 +5・打倒 +30）<br>' + [...target.players]
     .sort((a, b) => (b.score || 0) - (a.score || 0))
     .map(p => `<span style="color:${p.color}">●</span> ${escapeHtml(p.name)}${p.bot ? '（電腦）' : ''}：<b>${p.score || 0}</b> 分`).join('<br>');
   drawLog();
@@ -273,6 +283,7 @@ function roundRect(x, y, w, h, r) {
 // 玩家身上的效果：護盾畫成泡泡，其他效果在名字下方用小方塊加剩餘秒數表示
 function drawEffects(p, s) {
   const fx = Object.entries(p.fx || {});
+  if (p.wp) fx.unshift([p.wp.type, p.wp.ammo, true]); // 手上的武器排第一個，數字是剩餘彈藥
   if (!fx.length) return;
   if (p.fx.shield) {
     ctx.strokeStyle = 'rgba(159,168,255,.9)'; ctx.fillStyle = 'rgba(159,168,255,.18)'; ctx.lineWidth = 3;
@@ -286,10 +297,10 @@ function drawEffects(p, s) {
   let x = s.x - total / 2;
   const y = s.y + radius + 20;
   ctx.font = '10px sans-serif'; ctx.textAlign = 'center';
-  for (const [type, left] of fx) {
+  for (const [type, left, isWeapon] of fx) {
     const info = pickupTypes[type] || { label: '?', color: '#fff' };
     ctx.fillStyle = info.color; roundRect(x, y, w, 13, 3); ctx.fill();
-    ctx.fillStyle = '#111'; ctx.fillText(`${info.label} ${Math.ceil(left)}s`, x + w / 2, y + 10);
+    ctx.fillStyle = '#111'; ctx.fillText(isWeapon ? `${info.label}×${left}` : `${info.label} ${Math.ceil(left)}s`, x + w / 2, y + 10);
     x += w + gap;
   }
 }
@@ -297,6 +308,14 @@ function drawEffects(p, s) {
 // 左上角：自己身上的效果，附倒數進度條
 function drawMyEffects(me) {
   let y = 14;
+  if (me.wp) { // 手上的武器和剩餘彈藥
+    const info = pickupTypes[me.wp.type] || { name: me.wp.type, color: '#fff', ammo: 1 };
+    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(10, y, 150, 20);
+    ctx.fillStyle = info.color; ctx.fillRect(10, y, 150 * Math.min(1, me.wp.ammo / (info.ammo || 1)), 4);
+    ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(`武器：${info.name}　剩 ${me.wp.ammo} 發`, 16, y + 16);
+    y += 24;
+  }
   for (const [type, left] of Object.entries(me.fx || {})) {
     const info = pickupTypes[type] || { name: type, color: '#fff', durMs: 1 };
     ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(10, y, 150, 20);
@@ -314,6 +333,140 @@ function drawLog() {
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ---------- 牆、安全區、地雷、雷射、爆炸 ----------
+function drawWalls() {
+  for (const w of walls) {
+    if (!w.b && !w.breakable) { ctx.fillStyle = '#3a3f4d'; ctx.fillRect(w.x, w.y, w.w, w.h); continue; }
+    const max = w.max || w.maxHp || 1, k = Math.max(0, Math.min(1, w.hp / max));
+    const crate = w.w === w.h; // 正方形的是木箱，長條的是磚牆
+    ctx.fillStyle = crate ? '#8d6e4a' : '#7a5a4a';
+    ctx.fillRect(w.x, w.y, w.w, w.h);
+    ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 2; ctx.strokeRect(w.x + 1, w.y + 1, w.w - 2, w.h - 2);
+    ctx.beginPath();
+    if (crate) { ctx.moveTo(w.x + 3, w.y + 3); ctx.lineTo(w.x + w.w - 3, w.y + w.h - 3); ctx.moveTo(w.x + w.w - 3, w.y + 3); ctx.lineTo(w.x + 3, w.y + w.h - 3); }
+    else for (let x = w.x + 20; x < w.x + w.w; x += 20) { ctx.moveTo(x, w.y); ctx.lineTo(x, w.y + w.h); }
+    ctx.stroke();
+    if (k < 1) { // 受損：畫裂痕，越破越多
+      ctx.strokeStyle = 'rgba(20,10,5,.8)'; ctx.lineWidth = 1.5; ctx.beginPath();
+      const n = Math.ceil((1 - k) * 4);
+      for (let i = 0; i < n; i++) {
+        const sx = w.x + w.w * (0.2 + 0.6 * ((i * 37 + w.id * 13) % 10) / 10), sy = w.y + w.h * (0.15 + 0.7 * ((i * 53 + w.id * 7) % 10) / 10);
+        ctx.moveTo(sx, sy); ctx.lineTo(sx + 7, sy + 5); ctx.lineTo(sx + 3, sy + 11);
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#300'; ctx.fillRect(w.x, w.y - 6, w.w, 3);
+      ctx.fillStyle = '#ffb74d'; ctx.fillRect(w.x, w.y - 6, w.w * k, 3);
+    }
+  }
+}
+
+function drawZone(now) {
+  const z = target.round && target.round.zone;
+  if (!z || z.r > 1200) return;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, world.w, world.h); ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(120,20,160,.28)'; ctx.fill('evenodd'); // 安全區外：紫色毒圈
+  ctx.strokeStyle = `rgba(206,147,216,${0.7 + Math.sin(now / 180) * 0.25})`; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(z.x, z.y, z.r, 0, Math.PI * 2); ctx.stroke();
+  if (z.r1 && z.r > z.r1 + 1) { // 最後會縮到的範圍：虛線
+    ctx.setLineDash([6, 6]); ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(z.x, z.y, z.r1, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+function drawMines(now) {
+  for (const m of target.mines || []) {
+    const mine = m.owner === myId;
+    ctx.globalAlpha = mine ? 1 : 0.35; // 別人的地雷比較難看到
+    ctx.fillStyle = '#5d4037'; ctx.beginPath(); ctx.arc(m.x, m.y, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ff7043'; ctx.lineWidth = 2; ctx.stroke();
+    if (m.armed && Math.floor(now / 300) % 2 === 0) { ctx.fillStyle = '#ff1744'; ctx.beginPath(); ctx.arc(m.x, m.y, 3, 0, Math.PI * 2); ctx.fill(); }
+    if (mine) { ctx.setLineDash([3, 5]); ctx.strokeStyle = 'rgba(255,112,67,.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(m.x, m.y, mineBlast, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawMissile(p, color) {
+  const a = Math.atan2(p.vy, p.vx);
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(a);
+  ctx.fillStyle = 'rgba(255,160,60,.7)'; ctx.beginPath(); ctx.moveTo(-6, -2.5); ctx.lineTo(-14 - Math.random() * 5, 0); ctx.lineTo(-6, 2.5); ctx.fill(); // 尾焰
+  ctx.fillStyle = color || '#b388ff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-6, -4.5); ctx.lineTo(-6, 4.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+function onBlasts(beams, booms) {
+  const now = performance.now();
+  for (const b of beams) beamList.push({ ...b, at: now });
+  for (const b of booms) boomList.push({ ...b, at: now });
+  if (beamList.length > 40) beamList.splice(0, beamList.length - 40);
+  if (boomList.length > 40) boomList.splice(0, boomList.length - 40);
+}
+
+function drawBlasts(now) {
+  for (let i = beamList.length - 1; i >= 0; i--) {
+    const b = beamList[i], t = (now - b.at) / 250;
+    if (t >= 1) { beamList.splice(i, 1); continue; }
+    ctx.globalAlpha = 1 - t;
+    ctx.strokeStyle = b.color || '#ff1744'; ctx.lineWidth = 9 * (1 - t) + 2;
+    ctx.beginPath(); ctx.moveTo(b.x1, b.y1); ctx.lineTo(b.x2, b.y2); ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(b.x1, b.y1); ctx.lineTo(b.x2, b.y2); ctx.stroke();
+  }
+  for (let i = boomList.length - 1; i >= 0; i--) {
+    const b = boomList[i], t = (now - b.at) / 450;
+    if (t >= 1) { boomList.splice(i, 1); continue; }
+    ctx.globalAlpha = (1 - t) * 0.8;
+    ctx.fillStyle = b.wall ? '#a1887f' : '#ff9100';
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r * (0.4 + 0.6 * t), 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffe082'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r * (0.5 + 0.5 * t), 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// 右上角：第幾局、剩餘時間、安全區狀態；在圈外時中間顯示警告
+function drawRoundHud(round, me, now) {
+  const mm = Math.floor(round.left / 60), ss = String(Math.floor(round.left % 60)).padStart(2, '0');
+  const line1 = round.phase === 'results' ? `第 ${round.n} 局結算　${Math.ceil(round.left)} 秒後下一局` : `第 ${round.n} 局　剩 ${mm}:${ss}`;
+  const line2 = round.phase === 'results' ? '' : round.shrinkIn > 0 ? `安全區 ${round.shrinkIn} 秒後開始縮小` : round.zone.r > round.zone.r1 + 1 ? '安全區縮小中' : '安全區已縮到最小';
+  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(canvas.width - 210, 10, 200, line2 ? 42 : 24);
+  ctx.fillStyle = round.left < 10 && round.phase === 'play' ? '#ff8a80' : '#fff'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText(line1, canvas.width - 18, 27);
+  if (line2) { ctx.fillStyle = '#ce93d8'; ctx.font = '12px sans-serif'; ctx.fillText(line2, canvas.width - 18, 45); }
+  if (round.phase === 'play' && me && me.alive && Math.hypot(me.x - round.zone.x, me.y - round.zone.y) > round.zone.r) {
+    ctx.globalAlpha = 0.75 + Math.sin(now / 120) * 0.25;
+    ctx.fillStyle = '#ea80fc'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(`你在安全區外！每秒 -${zoneDps} 血，快回圈內`, canvas.width / 2, 40);
+    ctx.globalAlpha = 1;
+  }
+}
+
+// 結算畫面：排名和 MVP
+function drawResults(round) {
+  const res = round.results || { rank: [] };
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = 'bold 30px sans-serif';
+  ctx.fillText(`第 ${round.n} 局結束`, canvas.width / 2, 90);
+  const mvp = res.rank.find(p => p.id === res.mvp);
+  ctx.font = 'bold 22px sans-serif'; ctx.fillStyle = '#ffd740';
+  ctx.fillText(mvp ? `★ MVP：${mvp.name}（${mvp.score} 分）` : '這局沒有人得分', canvas.width / 2, 130);
+  ctx.font = '16px sans-serif';
+  res.rank.slice(0, 8).forEach((p, i) => {
+    const y = 180 + i * 30;
+    ctx.fillStyle = p.id === myId ? 'rgba(255,255,255,.15)' : 'rgba(255,255,255,.05)';
+    ctx.fillRect(canvas.width / 2 - 220, y - 20, 440, 26);
+    ctx.fillStyle = p.color; ctx.textAlign = 'left';
+    ctx.fillText(`${i + 1}. ● ${p.name}${p.bot ? '（電腦）' : ''}${p.id === myId ? '（你）' : ''}`, canvas.width / 2 - 205, y);
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'right';
+    ctx.fillText(`${p.score} 分　擊倒 ${p.kills}　倒下 ${p.deaths}`, canvas.width / 2 + 205, y);
+  });
+  ctx.textAlign = 'center'; ctx.fillStyle = '#bbb'; ctx.font = '14px sans-serif';
+  ctx.fillText(`${Math.ceil(round.left)} 秒後自動開始下一局`, canvas.width / 2, canvas.height - 40);
 }
 
 draw();

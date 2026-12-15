@@ -1,4 +1,5 @@
 // 道具：種類、效果和計算。伺服器使用，測試也直接載入這個檔案。
+const { WEAPONS } = require('./weapons.js');
 const PICKUP = {
   intervalMs: [4000, 6000],   // 大約每 5 秒出現一個（4–6 秒）
   maxOnMap: 4,                // 地圖上同時最多 4 個
@@ -15,8 +16,16 @@ const TYPES = {
   shield: { name: '護盾',     label: '盾', color: '#9fa8ff', durMs: 5000,  weight: 12 },
   power:  { name: '強力子彈', label: '強', color: '#ffeb3b', durMs: 8000,  weight: 13, mult: 2 },
 };
+// 武器道具：撿到就換武器（彈藥見 weapons.js）
+const WEAPON_WEIGHTS = { shotgun: 10, laser: 8, missile: 8, mine: 8 };
+for (const [k, w] of Object.entries(WEAPONS)) {
+  TYPES[k] = { name: w.name, label: w.label, color: w.color, durMs: 0, weight: WEAPON_WEIGHTS[k], weapon: true, ammo: w.ammo };
+}
+// 測試用：環境變數 PICKUP_ONLY 指定只出現某一種道具
+const ONLY = process.env.PICKUP_ONLY && TYPES[process.env.PICKUP_ONLY] ? process.env.PICKUP_ONLY : null;
 
 function randomType(rnd = Math.random) {
+  if (ONLY) return ONLY;
   const total = Object.values(TYPES).reduce((s, t) => s + t.weight, 0);
   let r = rnd() * total;
   for (const [k, t] of Object.entries(TYPES)) { if ((r -= t.weight) < 0) return k; }
@@ -30,6 +39,7 @@ function applyPickup(p, type, now, maxHp) {
   const t = TYPES[type];
   if (!t) return;
   if (type === 'heal') { p.hp = Math.min(maxHp, p.hp + t.amount); return; }
+  if (t.weapon) { p.weapon = { type, ammo: t.ammo }; return; } // 換成新武器，彈藥補滿
   p.effects = p.effects || {};
   p.effects[type] = now + t.durMs;
 }
@@ -52,6 +62,6 @@ function effectsLeft(p, now) {
   return out;
 }
 // 給瀏覽器的道具說明
-const clientInfo = () => Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [k, { name: t.name, label: t.label, color: t.color, durMs: t.durMs }]));
+const clientInfo = () => Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [k, { name: t.name, label: t.label, color: t.color, durMs: t.durMs, weapon: !!t.weapon, ammo: t.ammo || 0 }]));
 
 module.exports = { PICKUP, TYPES, randomType, active, applyPickup, fireCooldown, moveSpeed, bulletDamage, shotAngles, takeDamage, effectsLeft, clientInfo };

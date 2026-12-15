@@ -1,0 +1,51 @@
+// 新玩法的單元測試：可破壞的牆、縮圈、局制排名、武器
+const W = require('../walls.js');
+const Z = require('../zone.js');
+const { WEAPONS, laserTargets, laserEnd, steerMissile } = require('../weapons.js');
+const Pk = require('../pickups.js');
+let ok = true;
+const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`); if (!cond) ok = false; };
+
+// 牆
+const walls = W.makeWalls();
+const crate = walls.find(w => w.breakable && w.w === 40);
+const fixed = walls.find(w => !w.breakable);
+check(walls.filter(w => w.breakable).length === 6 && walls.filter(w => !w.breakable).length === 3, '地圖有 3 面固定牆、6 面可破壞的牆');
+check(!W.damageWall(fixed, 999) && fixed.hp === 0, '固定的牆打不壞');
+check(!W.damageWall(crate, 20) && crate.hp === 40, '木箱被打一發扣 20 血');
+check(!W.damageWall(crate, 20) && W.damageWall(crate, 20) && crate.hp === 0, '木箱 3 發子彈打碎');
+check(W.makeWalls().find(w => w.id === crate.id).hp === 60, '新的一局牆會復原');
+check(W.rectInCircle({ x: 0, y: 0, w: 10, h: 10 }, 15, 5, 6) && !W.rectInCircle({ x: 0, y: 0, w: 10, h: 10 }, 30, 5, 6), '爆炸範圍判斷碰到牆');
+
+// 縮圈
+const world = { w: 960, h: 600 };
+const zone = Z.newZone(world, () => 0.5);
+const corners = [[0, 0], [960, 0], [0, 600], [960, 600]];
+check(corners.every(([x, y]) => Math.hypot(x - zone.x, y - zone.y) < zone.r0), '一開始安全區蓋住整張地圖');
+check(Z.zoneRadius(zone, 30000, 180000) === zone.r0, '前 36 秒不縮');
+const mid = Z.zoneRadius(zone, 99000, 180000);
+check(mid < zone.r0 && mid > zone.r1, `中途慢慢縮小（第 99 秒半徑 ${Math.round(mid)}）`);
+check(Z.zoneRadius(zone, 170000, 180000) === Z.ZONE.endR, '最後 18 秒維持最小半徑 110');
+
+// 排名
+const rank = Z.ranking([{ id: 1, score: 50, kills: 1, deaths: 0 }, { id: 2, score: 80, kills: 2, deaths: 3 }, { id: 3, score: 50, kills: 2, deaths: 1 }]);
+check(rank.map(p => p.id).join() === '2,3,1', '排名：分數高在前，同分比擊倒多');
+
+// 武器
+check(['shotgun', 'laser', 'missile', 'mine'].every(k => Pk.TYPES[k] && Pk.TYPES[k].weapon), '四種武器都是道具');
+const p = { hp: 100, effects: {} };
+Pk.applyPickup(p, 'laser', 0, 100);
+check(p.weapon && p.weapon.type === 'laser' && p.weapon.ammo === WEAPONS.laser.ammo, '撿到武器會換武器、彈藥滿');
+Pk.applyPickup(p, 'mine', 0, 100);
+check(p.weapon.type === 'mine' && p.weapon.ammo === 3, '再撿另一把會換掉');
+const players = [{ id: 1, x: 0, y: 0, alive: true }, { id: 2, x: 300, y: 5, alive: true }, { id: 3, x: 100, y: -10, alive: true }, { id: 4, x: 200, y: 80, alive: true }];
+const hit = laserTargets(0, 0, 0, 1000, players, 1, 20);
+check(hit.map(q => q.id).join() === '3,2', '雷射穿過所有人，由近到遠，偏太遠的不會中');
+const end = laserEnd(100, 100, 0, 5000, world);
+check(end.x === 960 && end.y === 100, '雷射停在場地邊緣');
+const m = { x: 0, y: 0, vx: 100, vy: 0 };
+steerMissile(m, { x: 0, y: 100 }, 0.1, 2.6);
+check(m.vy > 0 && Math.abs(Math.hypot(m.vx, m.vy) - 100) < 1e-9, '追蹤飛彈轉向目標，速度不變');
+
+console.log(ok ? '\n新玩法單元測試全部通過' : '\n新玩法單元測試有失敗');
+process.exit(ok ? 0 : 1);

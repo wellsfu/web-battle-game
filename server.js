@@ -6,6 +6,9 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { circleHitsRect, stepBullet, rotateToward } = require('./public/physics.js');
 const Pk = require('./pickups.js');
+const { WEAPONS, laserTargets, laserEnd, steerMissile } = require('./weapons.js');
+const { makeWalls, damageWall, rectInCircle } = require('./walls.js');
+const { ROUND, ZONE, newZone, zoneRadius, ranking } = require('./zone.js');
 
 const PORT = Number(process.env.PORT) || 3000;
 // 允許連線的網頁來源，逗號分隔，例如 https://wellsfu.github.io
@@ -17,13 +20,6 @@ const SEND_RATE = 30;        // 每秒廣播狀態次數
 const WORLD = { w: 960, h: 600 };
 const PLAYER = { radius: 16, speed: 286, maxHp: 100, respawnMs: 3000, turnSpeed: Math.PI * 4 / 3 }; // turnSpeed 只用在 NPC：每秒轉 240 度；玩家砲台直接對準滑鼠
 const BULLET = { radius: 2.5, speed: 299, damage: 20, lifeMs: 7650, cooldownMs: 200, maxBounces: 2 };
-const WALLS = [
-  { x: 200, y: 140, w: 40, h: 180 },
-  { x: 720, y: 280, w: 40, h: 180 },
-  { x: 420, y: 80, w: 120, h: 30 },
-  { x: 420, y: 490, w: 120, h: 30 },
-  { x: 440, y: 270, w: 80, h: 60 },
-];
 // NPC：每個房間的電腦玩家數量（環境變數 NPC_PER_ROOM 可調，0 = 不要 NPC）
 const NPC = {
   perRoom: process.env.NPC_PER_ROOM !== undefined ? Number(process.env.NPC_PER_ROOM) : 1,
@@ -57,67 +53,118 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// ---------- 遊戲邏輯 ----------
-const rooms = new Map(); // roomName -> { players: Map, bullets: [], nextBulletId }
+// ---------- 小工具 ----------
+const rooms = new Map();
 let nextPlayerId = 1;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+const humansIn = (room) => [...room.players.values()].filter(p => !p.isBot);
+const blocked = (room, x, y, r) => room.walls.some(w => circleHitsRect(x, y, r, w));
 
 function getRoom(name) {
-  if (!rooms.has(name)) rooms.set(name, { name, players: new Map(), bullets: [], nextBulletId: 1, pickups: [], nextPickupId: 1, nextPickupAt: 0, hits: [] });
+  if (!rooms.has(name)) {
+    const room = {
+      name, players: new Map(), bullets: [], nextBulletId: 1, pickups: [], nextPickupId: 1, nextPickupAt: 0,
+      hits: [], beams: [], booms: [], mines: [], nextMineId: 1, scored: new Set(), nextShotId: 1,
+      walls: makeWalls(), walkable: null, round: null,
+    };
+    startRound(room, Date.now(), 1);
+    rooms.set(name, room);
+  }
   return rooms.get(name);
 }
 
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// ---------- 局制與縮圈 ----------
+function startRound(room, now, n) {
+  room.round = { n, phase: 'play', startAt: now, endAt: now + ROUND.ms, zone: newZone(WORLD), results: null, resultsUntil: 0 };
+  room.walls = makeWalls(); rebuildGrid(room); // 牆在每局開始復原
+  room.bullets = []; room.mines = []; room.pickups = []; room.scored.clear();
+  room.nextPickupAt = now + rand(...PICKUP_INTERVAL);
+  for (const p of room.players.values()) {
+    Object.assign(p, { score: 0, kills: 0, deaths: 0, weapon: null });
+    spawn(room, p);
+  }
+  if (n > 1) broadcast(room, { t: 'event', text: `第 ${n} 局開始！` });
+}
 
+function endRound(room, now) {
+  const r = room.round;
+  const rank = ranking([...room.players.values()]).map(p => ({ id: p.id, name: p.name, color: p.color, bot: !!p.isBot, score: p.score, kills: p.kills, deaths: p.deaths }));
+  r.phase = 'results';
+  r.results = { rank, mvp: rank.length && rank[0].score > 0 ? rank[0].id : null }; // MVP：總分第一（同分比擊倒多、倒下少）
+  r.resultsUntil = now + ROUND.resultsMs;
+  room.bullets = []; room.mines = [];
+  const mvp = rank.find(x => x.id === r.results.mvp);
+  broadcast(room, { t: 'event', text: `第 ${r.n} 局結束${mvp ? `，MVP：${mvp.name}（${mvp.score} 分）` : ''}` });
+}
+
+function currentZone(room, now) {
+  const r = room.round;
+  const elapsed = r.phase === 'play' ? now - r.startAt : ROUND.ms;
+  return { x: r.zone.x, y: r.zone.y, r: zoneRadius(r.zone, elapsed, ROUND.ms) };
+}
+
+// ---------- 出生 ----------
 function freeSpawn(room) {
-  for (let i = 0; i < 50; i++) {
-    const x = 40 + Math.random() * (WORLD.w - 80);
-    const y = 40 + Math.random() * (WORLD.h - 80);
-    if (WALLS.some(w => circleHitsRect(x, y, PLAYER.radius + 4, w))) continue;
+  const z = room.round ? currentZone(room, Date.now()) : null;
+  for (let i = 0; i < 80; i++) {
+    let x, y;
+    if (z && z.r < 600) { // 安全區縮小後，只在圈內出生
+      const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * Math.max(10, z.r - 30);
+      x = clamp(z.x + Math.cos(a) * d, 40, WORLD.w - 40); y = clamp(z.y + Math.sin(a) * d, 40, WORLD.h - 40);
+    } else {
+      x = 40 + Math.random() * (WORLD.w - 80); y = 40 + Math.random() * (WORLD.h - 80);
+    }
+    if (blocked(room, x, y, PLAYER.radius + 4)) continue;
     let near = false;
     for (const p of room.players.values()) if (p.alive && Math.hypot(p.x - x, p.y - y) < 120) near = true;
-    if (!near) return { x, y };
+    if (!near || i > 60) return { x, y };
   }
-  return { x: 60, y: 60 };
+  return { x: z ? z.x : 60, y: z ? z.y : 60 };
 }
 
 function spawn(room, p) {
-  Object.assign(p, freeSpawn(room), { hp: PLAYER.maxHp, alive: true, respawnAt: 0, effects: {}, vx: 0, vy: 0 });
+  Object.assign(p, freeSpawn(room), { hp: PLAYER.maxHp, alive: true, respawnAt: 0, effects: {}, weapon: null, vx: 0, vy: 0, zoneAcc: 0 });
 }
 
-function movePlayer(p, dt, now) {
+function movePlayer(room, p, dt, now) {
   const speed = Pk.moveSpeed(p, now, PLAYER.speed), ox = p.x, oy = p.y;
   let dx = (p.input.right ? 1 : 0) - (p.input.left ? 1 : 0);
   let dy = (p.input.down ? 1 : 0) - (p.input.up ? 1 : 0);
   if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; }
   // 分軸移動，撞牆時只擋住該軸，可以貼牆滑動
   const nx = clamp(p.x + dx * speed * dt, PLAYER.radius, WORLD.w - PLAYER.radius);
-  if (!WALLS.some(w => circleHitsRect(nx, p.y, PLAYER.radius, w))) p.x = nx;
+  if (!blocked(room, nx, p.y, PLAYER.radius)) p.x = nx;
   const ny = clamp(p.y + dy * speed * dt, PLAYER.radius, WORLD.h - PLAYER.radius);
-  if (!WALLS.some(w => circleHitsRect(p.x, ny, PLAYER.radius, w))) p.y = ny;
+  if (!blocked(room, p.x, ny, PLAYER.radius)) p.y = ny;
   p.vx = dt > 0 ? (p.x - ox) / dt : 0; p.vy = dt > 0 ? (p.y - oy) / dt : 0; // 實際速度，NPC 用來預判
 }
 
 // 兩點之間有沒有牆擋住（子彈直線飛得過去嗎）
-function lineClear(x1, y1, x2, y2) {
+function lineClear(room, x1, y1, x2, y2) {
   const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 8);
   for (let i = 1; i < n; i++) {
     const t = i / n;
-    if (WALLS.some(w => circleHitsRect(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, BULLET.radius, w))) return false;
+    if (blocked(room, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, BULLET.radius)) return false;
   }
   return true;
 }
 
-// 尋路格子：20×20 一格，標出玩家走得到的格子，NPC 看不到目標時用來繞過牆
+// ---------- 尋路格子（牆被打碎時重算） ----------
 const CELL = 20, GW = Math.ceil(WORLD.w / CELL), GH = Math.ceil(WORLD.h / CELL);
-const walkable = [];
-for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
-  const x = gx * CELL + CELL / 2, y = gy * CELL + CELL / 2;
-  walkable[gy * GW + gx] = x >= PLAYER.radius && y >= PLAYER.radius && x <= WORLD.w - PLAYER.radius && y <= WORLD.h - PLAYER.radius &&
-    !WALLS.some(w => circleHitsRect(x, y, PLAYER.radius + 2, w));
+function rebuildGrid(room) {
+  const walkable = [];
+  for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
+    const x = gx * CELL + CELL / 2, y = gy * CELL + CELL / 2;
+    walkable[gy * GW + gx] = x >= PLAYER.radius && y >= PLAYER.radius && x <= WORLD.w - PLAYER.radius && y <= WORLD.h - PLAYER.radius &&
+      !blocked(room, x, y, PLAYER.radius + 2);
+  }
+  room.walkable = walkable;
 }
 const cellOf = (x, y) => clamp(Math.floor(y / CELL), 0, GH - 1) * GW + clamp(Math.floor(x / CELL), 0, GW - 1);
 // 從 (x1,y1) 到 (x2,y2) 的下一個路點（廣度優先搜尋，找不到就回傳目標本身）
-function nextWaypoint(x1, y1, x2, y2) {
+function nextWaypoint(room, x1, y1, x2, y2) {
+  const walkable = room.walkable;
   const start = cellOf(x1, y1), goal = cellOf(x2, y2);
   const prev = new Int32Array(GW * GH).fill(-1);
   prev[start] = start;
@@ -136,18 +183,62 @@ function nextWaypoint(x1, y1, x2, y2) {
     }
   }
   if (prev[goal] === -1) return { x: x2, y: y2 };
-  const path = [];
-  for (let c = goal; c !== start; c = prev[c]) path.push(c);
-  path.reverse();
-  const c = path[Math.min(1, path.length - 1)] ?? goal; // 走向第二個格子，轉彎比較順
+  const pathCells = [];
+  for (let c = goal; c !== start; c = prev[c]) pathCells.push(c);
+  pathCells.reverse();
+  const c = pathCells[Math.min(1, pathCells.length - 1)] ?? goal; // 走向第二個格子，轉彎比較順
   return { x: (c % GW) * CELL + CELL / 2, y: ((c / GW) | 0) * CELL + CELL / 2 };
+}
+
+// ---------- 牆 ----------
+function hitWall(room, wall, dmg) {
+  if (!wall || !wall.breakable || wall.hp <= 0) return;
+  if (damageWall(wall, dmg)) {
+    room.walls = room.walls.filter(w => w !== wall);
+    rebuildGrid(room);
+    room.booms.push({ x: Math.round(wall.x + wall.w / 2), y: Math.round(wall.y + wall.h / 2), r: Math.round(Math.max(wall.w, wall.h) * 0.7), wall: 1 });
+  }
+}
+
+// ---------- 傷害與計分 ----------
+function killPlayer(room, p, now, killer, how) {
+  p.hp = 0; p.alive = false; p.deaths++; p.respawnAt = now + PLAYER.respawnMs; p.weapon = null; // 倒下時武器會掉
+  broadcast(room, { t: 'event', text: killer ? `${killer.name} ${how} ${p.name}` : `${p.name} ${how}` });
+}
+
+// shotKey：同一發散彈的好幾顆彈丸、同一顆地雷打中同一人，只算一次射中分數
+function damagePlayer(room, victim, dmg, shooterId, x, y, now, shotKey) {
+  if (!victim.alive) return;
+  const dealt = Pk.takeDamage(victim, dmg, now); // 護盾期間不扣血
+  const shooter = room.players.get(shooterId);
+  let gained = 0, kill = false;
+  const key = shotKey ? `${shotKey}:${victim.id}` : null;
+  if (dealt > 0 && !(key && room.scored.has(key))) {
+    gained += SCORE.hit;
+    if (key) { room.scored.add(key); if (room.scored.size > 5000) room.scored.clear(); }
+  }
+  if (victim.hp <= 0) { kill = true; gained += SCORE.kill; if (shooter) shooter.kills++; killPlayer(room, victim, now, shooter, '擊倒了'); }
+  if (shooter && shooter !== victim) shooter.score += gained; else gained = 0;
+  // 命中事件：畫面用來播火花、扣血數字和得分飄字
+  room.hits.push({ x: Math.round(x), y: Math.round(y), target: victim.id, shooter: shooterId, dmg: dealt, blocked: dealt === 0, kill, score: gained });
+}
+
+function explode(room, x, y, radius, dmg, ownerId, now, shotKey) {
+  room.booms.push({ x: Math.round(x), y: Math.round(y), r: radius });
+  for (const p of [...room.players.values()]) {
+    if (!p.alive || p.id === ownerId) continue;
+    if (Math.hypot(p.x - x, p.y - y) <= radius + PLAYER.radius) damagePlayer(room, p, dmg, ownerId, p.x, p.y, now, shotKey);
+  }
+  for (const w of [...room.walls]) if (rectInCircle(w, x, y, radius)) hitWall(room, w, dmg);
 }
 
 // ---------- 道具 ----------
 function spawnPickup(room, now) {
+  const z = currentZone(room, now);
   for (let i = 0; i < 40; i++) {
     const x = 40 + Math.random() * (WORLD.w - 80), y = 40 + Math.random() * (WORLD.h - 80);
-    if (WALLS.some(w => circleHitsRect(x, y, Pk.PICKUP.radius + 6, w))) continue;
+    if (Math.hypot(x - z.x, y - z.y) > z.r - 20) continue; // 只放在安全區裡
+    if (blocked(room, x, y, Pk.PICKUP.radius + 6)) continue;
     if ([...room.players.values()].some(p => p.alive && Math.hypot(p.x - x, p.y - y) < 80)) continue;
     if (room.pickups.some(k => Math.hypot(k.x - x, k.y - y) < 60)) continue;
     room.pickups.push({ id: room.nextPickupId++, type: Pk.randomType(), x, y, dieAt: now + Pk.PICKUP.lifeMs });
@@ -156,7 +247,6 @@ function spawnPickup(room, now) {
 }
 
 function updatePickups(room, now) {
-  if (!room.nextPickupAt) room.nextPickupAt = now + rand(...PICKUP_INTERVAL);
   room.pickups = room.pickups.filter(k => now < k.dieAt);
   if (now >= room.nextPickupAt) {
     if (room.pickups.length < Pk.PICKUP.maxOnMap) spawnPickup(room, now);
@@ -173,9 +263,88 @@ function updatePickups(room, now) {
   });
 }
 
-const rand = (a, b) => a + Math.random() * (b - a);
-const humansIn = (room) => [...room.players.values()].filter(p => !p.isBot);
+// ---------- 射擊 ----------
+function fire(room, p, now) {
+  const w = p.weapon ? WEAPONS[p.weapon.type] : null;
+  const base = w ? w.cooldownMs : (p.cooldownMs || BULLET.cooldownMs);
+  if (now - p.lastShot < Pk.fireCooldown(p, now, base)) return; // 三倍射速對所有武器都有效
+  p.lastShot = now;
+  const a = p.turret; // 沿著砲管目前的方向射出
+  const mx = p.x + Math.cos(a) * (PLAYER.radius + 6), my = p.y + Math.sin(a) * (PLAYER.radius + 6);
+  const shot = room.nextShotId++;
+  const addBullet = (o) => room.bullets.push({ id: room.nextBulletId++, owner: p.id, shot, bounces: 0, x: mx, y: my, ...o });
+  if (!w) {
+    const dmg = Pk.bulletDamage(p, now, BULLET.damage);
+    for (const ang of Pk.shotAngles(p, now, a)) { // 三向散射只對原本的槍有效
+      addBullet({ kind: 'b', r: BULLET.radius, maxBounces: BULLET.maxBounces, dmg, power: dmg > BULLET.damage,
+        vx: Math.cos(ang) * BULLET.speed, vy: Math.sin(ang) * BULLET.speed, dieAt: now + BULLET.lifeMs });
+    }
+    return;
+  }
+  const dmg = Pk.bulletDamage(p, now, w.dmg); // 強力子彈對所有武器都有效
+  if (p.weapon.type === 'shotgun') {
+    for (let i = 0; i < w.pellets; i++) {
+      const ang = a - w.spread / 2 + w.spread * (i / (w.pellets - 1)) + rand(-0.03, 0.03);
+      addBullet({ kind: 'p', r: w.r, maxBounces: 0, dmg, power: dmg > w.dmg, vx: Math.cos(ang) * w.speed, vy: Math.sin(ang) * w.speed, dieAt: now + w.lifeMs });
+    }
+  } else if (p.weapon.type === 'missile') {
+    addBullet({ kind: 'm', r: w.r, maxBounces: 0, dmg, power: dmg > w.dmg, vx: Math.cos(a) * w.speed, vy: Math.sin(a) * w.speed, dieAt: now + w.lifeMs });
+  } else if (p.weapon.type === 'laser') {
+    const end = laserEnd(mx, my, a, w.length, WORLD);
+    const len = Math.hypot(end.x - mx, end.y - my);
+    room.beams.push({ x1: Math.round(mx), y1: Math.round(my), x2: Math.round(end.x), y2: Math.round(end.y), color: p.color, owner: p.id });
+    for (const t of laserTargets(mx, my, a, len, [...room.players.values()], p.id, PLAYER.radius + w.width / 2)) {
+      damagePlayer(room, t, dmg, p.id, t.x, t.y, now);
+    }
+  } else if (p.weapon.type === 'mine') {
+    room.mines.push({ id: room.nextMineId++, owner: p.id, x: p.x, y: p.y, dmg, armAt: now + w.armMs, dieAt: now + w.lifeMs });
+  }
+  if (--p.weapon.ammo <= 0) p.weapon = null; // 彈藥用完換回原本的槍
+}
 
+function updateBullets(room, now, dt) {
+  room.bullets = room.bullets.filter(b => {
+    if (now >= b.dieAt) return false;
+    if (b.kind === 'm') { // 追蹤飛彈：轉向最近的敵人
+      let best = null, bd = Infinity;
+      for (const p of room.players.values()) {
+        if (!p.alive || p.id === b.owner) continue;
+        const d = Math.hypot(p.x - b.x, p.y - b.y);
+        if (d < bd) { bd = d; best = p; }
+      }
+      steerMissile(b, best, dt, WEAPONS.missile.turnRate);
+    }
+    // 反彈超過次數就消失；撞到可破壞的牆會讓牆扣血
+    if (!stepBullet(b, dt, WORLD, room.walls, b.r, b.maxBounces, (w) => hitWall(room, w, b.dmg))) {
+      if (b.kind === 'm') room.booms.push({ x: Math.round(b.x), y: Math.round(b.y), r: 22 });
+      return false;
+    }
+    for (const p of room.players.values()) {
+      if (!p.alive || p.id === b.owner) continue;
+      if (Math.hypot(p.x - b.x, p.y - b.y) < PLAYER.radius + b.r) {
+        damagePlayer(room, p, b.dmg, b.owner, b.x, b.y, now, b.kind === 'p' ? `s${b.shot}` : null);
+        if (b.kind === 'm') room.booms.push({ x: Math.round(b.x), y: Math.round(b.y), r: 22 });
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+function updateMines(room, now) {
+  const w = WEAPONS.mine;
+  room.mines = room.mines.filter(m => {
+    if (now >= m.dieAt || !room.players.has(m.owner)) return false;
+    if (now < m.armAt) return true;
+    for (const p of room.players.values()) {
+      if (!p.alive || p.id === m.owner) continue;
+      if (Math.hypot(p.x - m.x, p.y - m.y) <= w.trigger + PLAYER.radius) { explode(room, m.x, m.y, w.blast, m.dmg, m.owner, now, `m${m.id}`); return false; }
+    }
+    return true;
+  });
+}
+
+// ---------- NPC ----------
 // 有真人在房間時才放 NPC 進來
 function ensureNpcs(room) {
   const bots = [...room.players.values()].filter(p => p.isBot);
@@ -193,7 +362,7 @@ function ensureNpcs(room) {
   }
 }
 
-// NPC 的大腦：只改 input，移動、轉砲台、射擊、撿道具都跟玩家走同一套規則
+// NPC 的大腦：只改 input，移動、射擊、撿道具都跟玩家走同一套規則
 function steer(inp, mx, my) {
   const len = Math.hypot(mx, my);
   const ux = len ? mx / len : 0, uy = len ? my / len : 0;
@@ -206,7 +375,7 @@ function thinkNpc(room, bot, now) {
   if (!target || !target.alive || target.id === bot.id || now >= ai.retargetAt) {
     // 優先挑看得到的，再挑近的
     const choices = [...room.players.values()].filter(p => p.alive && p.id !== bot.id)
-      .map(p => ({ p, d: Math.hypot(p.x - bot.x, p.y - bot.y), seen: lineClear(bot.x, bot.y, p.x, p.y) }))
+      .map(p => ({ p, d: Math.hypot(p.x - bot.x, p.y - bot.y), seen: lineClear(room, bot.x, bot.y, p.x, p.y) }))
       .sort((a, b) => (a.seen === b.seen ? a.d - b.d : a.seen ? -1 : 1));
     target = choices.length ? choices[0].p : null;
     ai.targetId = target ? target.id : null;
@@ -214,7 +383,8 @@ function thinkNpc(room, bot, now) {
   }
   const dx = target ? target.x - bot.x : 0, dy = target ? target.y - bot.y : 0;
   const dist = Math.hypot(dx, dy);
-  const visible = target ? lineClear(bot.x, bot.y, target.x, target.y) : false;
+  const visible = target ? lineClear(room, bot.x, bot.y, target.x, target.y) : false;
+  const z = currentZone(room, now);
 
   // 1. 閃子彈：有別人的子彈朝自己飛來、會打中，就往側邊閃
   let mx = 0, my = 0, threat = null, best = Infinity;
@@ -231,19 +401,24 @@ function thinkNpc(room, bot, now) {
     let px = -threat.b.vy / threat.sp, py = threat.b.vx / threat.sp;
     if (px * threat.rx + py * threat.ry < 0) { px = -px; py = -py; } // 往離子彈路線遠的那一邊閃
     mx = px; my = py;
+  } else if (Math.hypot(bot.x - z.x, bot.y - z.y) > z.r - 40) {
+    // 2. 快出安全區了：往圈中心走
+    const wp = nextWaypoint(room, bot.x, bot.y, z.x, z.y);
+    mx = wp.x - bot.x; my = wp.y - bot.y;
   } else {
-    // 2. 撿附近的道具
+    // 3. 撿附近的道具（只撿安全區裡的）
     let pk = null, pd = NPC.pickupRange;
     for (const k of room.pickups) {
       if (k.type === 'heal' && bot.hp >= PLAYER.maxHp) continue;
+      if (Math.hypot(k.x - z.x, k.y - z.y) > z.r - 30) continue;
       const d = Math.hypot(k.x - bot.x, k.y - bot.y);
       if (d < pd) { pd = d; pk = k; }
     }
-    if (pk) { const wp = nextWaypoint(bot.x, bot.y, pk.x, pk.y); mx = wp.x - bot.x; my = wp.y - bot.y; }
+    if (pk) { const wp = nextWaypoint(room, bot.x, bot.y, pk.x, pk.y); mx = wp.x - bot.x; my = wp.y - bot.y; }
     else if (target) {
-      // 3. 保持距離：看不到或太遠就靠近，太近就後退，其他時候左右繞著走
+      // 4. 保持距離：看不到或太遠就靠近，太近就後退，其他時候左右繞著走
       if (!visible || dist > NPC.keepDist[1]) { // 沿著尋路格子繞過牆走過去
-        const wp = nextWaypoint(bot.x, bot.y, target.x, target.y);
+        const wp = nextWaypoint(room, bot.x, bot.y, target.x, target.y);
         mx = wp.x - bot.x; my = wp.y - bot.y;
       }
       else if (dist < NPC.keepDist[0]) { mx = -dx; my = -dy; }
@@ -274,70 +449,70 @@ function thinkNpc(room, bot, now) {
   if (now >= ai.errAt) { ai.aimErr = rand(-NPC.aimError, NPC.aimError); ai.errAt = now + rand(300, 800); }
   inp.angle = Math.atan2(ay - bot.y, ax - bot.x) + ai.aimErr;
   const aligned = Math.abs(Math.atan2(Math.sin(inp.angle - bot.turret), Math.cos(inp.angle - bot.turret))) < 0.12;
-  inp.fire = aligned && visible && dist < NPC.range;
+  const wtype = bot.weapon && bot.weapon.type;
+  // 地雷只在目標很近時放；散彈槍只在近距離開；雷射可以隔牆打
+  const inRange = wtype === 'mine' ? dist < 160 : wtype === 'shotgun' ? dist < 240 : dist < NPC.range;
+  inp.fire = aligned && (visible || wtype === 'laser') && inRange;
 }
 
+// ---------- 每一幀 ----------
 function tick(room, now, dt) {
+  const r = room.round;
+  if (r.phase === 'results') {
+    if (now >= r.resultsUntil) startRound(room, now, r.n + 1);
+    return; // 結算時大家停住
+  }
+  if (now >= r.endAt) { endRound(room, now); return; }
+
   for (const p of room.players.values()) if (p.isBot && p.alive) thinkNpc(room, p, now);
+  const z = currentZone(room, now);
   for (const p of room.players.values()) {
     if (!p.alive) { if (now >= p.respawnAt) spawn(room, p); continue; }
-    movePlayer(p, dt, now);
-    // 砲台以固定速度轉向滑鼠方向，不會瞬間對準
-    // 玩家砲台直接對準滑鼠方向；NPC 維持每秒 240 度的轉速，難度不變
+    movePlayer(room, p, dt, now);
+    // 玩家砲台直接對準滑鼠方向；NPC 維持每秒 240 度的轉速
     p.turret = p.isBot ? rotateToward(p.turret, p.input.angle, PLAYER.turnSpeed * dt) : p.input.angle;
-    if (p.input.fire && now - p.lastShot >= Pk.fireCooldown(p, now, p.cooldownMs || BULLET.cooldownMs)) {
-      p.lastShot = now;
-      const dmg = Pk.bulletDamage(p, now, BULLET.damage);
-      // 子彈沿著砲台目前的方向射出；三向散射時一次三發
-      for (const a of Pk.shotAngles(p, now, p.turret)) {
-        room.bullets.push({
-          id: room.nextBulletId++, owner: p.id, dmg, power: dmg > BULLET.damage,
-          x: p.x + Math.cos(a) * (PLAYER.radius + 6), y: p.y + Math.sin(a) * (PLAYER.radius + 6),
-          vx: Math.cos(a) * BULLET.speed, vy: Math.sin(a) * BULLET.speed, dieAt: now + BULLET.lifeMs, bounces: 0,
-        });
+    if (p.input.fire) fire(room, p, now);
+    // 安全區外持續扣血（護盾擋不住）
+    if (Math.hypot(p.x - z.x, p.y - z.y) > z.r) {
+      p.zoneAcc += ZONE.dps * dt;
+      const loss = Math.floor(p.zoneAcc);
+      if (loss > 0) {
+        p.zoneAcc -= loss; p.hp -= loss;
+        if (p.hp <= 0) killPlayer(room, p, now, null, '被安全區外的毒圈吞噬了');
       }
-    }
+    } else p.zoneAcc = 0;
   }
   updatePickups(room, now);
-  room.bullets = room.bullets.filter(b => {
-    if (now >= b.dieAt) return false;
-    if (!stepBullet(b, dt, WORLD, WALLS, BULLET.radius, BULLET.maxBounces)) return false; // 反彈超過次數就消失
-    for (const p of room.players.values()) {
-      if (!p.alive || p.id === b.owner) continue;
-      if (Math.hypot(p.x - b.x, p.y - b.y) < PLAYER.radius + BULLET.radius) {
-        const dealt = Pk.takeDamage(p, b.dmg, now); // 護盾期間不扣血，子彈一樣會被擋掉
-        const shooter = room.players.get(b.owner);
-        let gained = 0, kill = false;
-        if (dealt > 0) gained += SCORE.hit; // 被護盾擋下不算分
-        if (p.hp <= 0) {
-          p.hp = 0; p.alive = false; p.deaths++; p.respawnAt = now + PLAYER.respawnMs; kill = true;
-          if (shooter) shooter.kills++;
-          gained += SCORE.kill;
-          broadcast(room, { t: 'event', text: `${shooter ? shooter.name : '某人'} 擊倒了 ${p.name}` });
-        }
-        if (shooter) shooter.score += gained;
-        // 命中事件：畫面用來播火花、扣血數字和得分飄字
-        room.hits.push({ x: Math.round(b.x), y: Math.round(b.y), target: p.id, shooter: b.owner, dmg: dealt, blocked: dealt === 0, kill, score: shooter ? gained : 0 });
-        return false;
-      }
-    }
-    return true;
-  });
+  updateBullets(room, now, dt);
+  updateMines(room, now);
 }
 
 function snapshot(room) {
+  const now = Date.now(), r = room.round, z = currentZone(room, now);
   return {
     t: 'state',
+    round: {
+      n: r.n, phase: r.phase,
+      left: Math.max(0, Math.round(((r.phase === 'play' ? r.endAt : r.resultsUntil) - now) / 100) / 10), // 剩餘秒數
+      shrinkIn: r.phase === 'play' ? Math.max(0, Math.round((r.startAt + ROUND.ms * ZONE.holdFrac - now) / 1000)) : 0,
+      zone: { x: Math.round(z.x), y: Math.round(z.y), r: Math.round(z.r), r1: r.zone.r1 },
+      results: r.phase === 'results' ? r.results : null,
+    },
+    walls: room.walls.map(w => ({ id: w.id, x: w.x, y: w.y, w: w.w, h: w.h, b: w.breakable ? 1 : 0, hp: w.hp, max: w.maxHp })),
     players: [...room.players.values()].map(p => ({
       id: p.id, name: p.name, color: p.color, bot: !!p.isBot, x: Math.round(p.x), y: Math.round(p.y),
       angle: +p.turret.toFixed(3), hp: p.hp, alive: p.alive, kills: p.kills, deaths: p.deaths, score: p.score,
-      fx: p.alive ? Pk.effectsLeft(p, Date.now()) : {}, // 身上的道具效果和剩餘秒數
+      fx: p.alive ? Pk.effectsLeft(p, now) : {}, // 身上的道具效果和剩餘秒數
+      wp: p.alive && p.weapon ? { type: p.weapon.type, ammo: p.weapon.ammo } : null, // 手上的武器和彈藥
     })),
-    hits: room.hits.splice(0), // 上次廣播之後發生的命中
+    hits: room.hits.splice(0),   // 上次廣播之後發生的命中
+    beams: room.beams.splice(0), // 雷射光束
+    booms: room.booms.splice(0), // 爆炸（地雷、飛彈、牆碎掉）
     pickups: room.pickups.map(k => ({ id: k.id, type: k.type, x: Math.round(k.x), y: Math.round(k.y) })),
+    mines: room.mines.map(m => ({ id: m.id, owner: m.owner, x: Math.round(m.x), y: Math.round(m.y), armed: now >= m.armAt ? 1 : 0 })),
     // 附上速度和反彈次數，讓瀏覽器能在兩次更新之間自己補算位置
     bullets: room.bullets.map(b => ({
-      id: b.id, owner: b.owner, x: +b.x.toFixed(1), y: +b.y.toFixed(1), vx: Math.round(b.vx), vy: Math.round(b.vy), bounces: b.bounces, pw: b.power ? 1 : 0,
+      id: b.id, owner: b.owner, k: b.kind, r: b.r, mb: b.maxBounces, x: +b.x.toFixed(1), y: +b.y.toFixed(1), vx: Math.round(b.vx), vy: Math.round(b.vy), bounces: b.bounces, pw: b.power ? 1 : 0,
     })),
   };
 }
@@ -385,7 +560,11 @@ wss.on('connection', (ws) => {
       };
       spawn(room, player);
       room.players.set(id, player);
-      ws.send(JSON.stringify({ t: 'welcome', id, room: room.name, world: WORLD, walls: WALLS, playerRadius: PLAYER.radius, maxHp: PLAYER.maxHp, bullet: { radius: BULLET.radius, maxBounces: BULLET.maxBounces }, pickupTypes: Pk.clientInfo(), pickupRadius: Pk.PICKUP.radius }));
+      ws.send(JSON.stringify({
+        t: 'welcome', id, room: room.name, world: WORLD, walls: room.walls, playerRadius: PLAYER.radius, maxHp: PLAYER.maxHp,
+        bullet: { radius: BULLET.radius, maxBounces: BULLET.maxBounces }, pickupTypes: Pk.clientInfo(), pickupRadius: Pk.PICKUP.radius,
+        roundMs: ROUND.ms, zoneDps: ZONE.dps, mineBlast: WEAPONS.mine.blast,
+      }));
       broadcast(room, { t: 'event', text: `${player.name} 加入了房間` });
       ensureNpcs(room);
     } else if (msg.t === 'input' && player) {

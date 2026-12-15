@@ -37,8 +37,9 @@ const left = Pk.effectsLeft(p, now + 9500);
 check(left.rapid === 9.5 && left.shield === undefined, '傳給畫面的剩餘秒數正確，已結束的效果不送');
 
 const counts = {};
-for (let i = 0; i < 6000; i++) { const t = Pk.randomType(); counts[t] = (counts[t] || 0) + 1; }
-check(Object.keys(Pk.TYPES).every(t => counts[t] > 300), `每種道具都會出現（${JSON.stringify(counts)}）`);
+const N = 20000, totalW = Object.values(Pk.TYPES).reduce((s, t) => s + t.weight, 0);
+for (let i = 0; i < N; i++) { const t = Pk.randomType(); counts[t] = (counts[t] || 0) + 1; }
+check(Object.entries(Pk.TYPES).every(([k, t]) => counts[k] > N * t.weight / totalW * 0.75), `每種道具都會出現（${JSON.stringify(counts)}）`);
 
 console.log(ok ? '\n道具測試全部通過' : '\n道具測試有失敗');
 process.exit(ok ? 0 : 1);

@@ -16,13 +16,15 @@
 
   // 讓子彈 b（{x, y, vx, vy, bounces}）前進 dt 秒。
   // 撞到牆或場地邊緣時反彈，最多反彈 maxBounces 次；再撞到就回傳 false（子彈消失）。
-  function stepBullet(b, dt, world, walls, r, maxBounces) {
+  // onHit（可省略）：撞到牆時呼叫 onHit(牆)，伺服器用來讓可破壞的牆扣血；撞到場地邊緣不會呼叫
+  function stepBullet(b, dt, world, walls, r, maxBounces, onHit) {
     const dist = Math.hypot(b.vx, b.vy) * dt;
     const steps = Math.max(1, Math.ceil(dist / (r * 0.8))); // 切小步，避免穿牆
     const h = dt / steps;
     for (let i = 0; i < steps; i++) {
       const nx = b.x + b.vx * h, ny = b.y + b.vy * h;
       if (!hitsWall(nx, ny, r, world, walls)) { b.x = nx; b.y = ny; continue; }
+      if (onHit) { const w = walls.find(w => circleHitsRect(nx, ny, r, w)); if (w) onHit(w); }
       if (b.bounces >= maxBounces) return false;
       const hitX = hitsWall(nx, b.y, r, world, walls); // 只沿 x 移動會撞 → 撞到左右面
       const hitY = hitsWall(b.x, ny, r, world, walls); // 只沿 y 移動會撞 → 撞到上下面

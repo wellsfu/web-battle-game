@@ -38,5 +38,15 @@ a = rotateToward(3.0, -3.0, 0.1); // 跨過 ±π，最短方向是正轉
 check(a > 3.0 || a < -3.0, '砲台走最短方向轉（跨過 180 度）');
 check(rotateToward(1.0, 1.05, 0.1) === 1.05, '差距小於一步時直接對準');
 
+// 6. 撞到牆時會通知是哪一面牆（可破壞的牆用來扣血）；撞到場地邊緣不通知
+const hitList = [];
+b = { x: 180, y: 100, vx: 300, vy: 0, bounces: 0 };
+stepBullet(b, 0.1, world, [wall], r, 2, (w) => hitList.push(w));
+check(hitList.length === 1 && hitList[0] === wall, '子彈撞牆時回報撞到的牆');
+hitList.length = 0;
+b = { x: 380, y: 150, vx: 300, vy: 0, bounces: 0 };
+stepBullet(b, 0.1, world, [], r, 2, (w) => hitList.push(w));
+check(hitList.length === 0, '撞到場地邊緣不算撞牆');
+
 console.log(ok ? '\n物理測試全部通過' : '\n物理測試有失敗');
 process.exit(ok ? 0 : 1);

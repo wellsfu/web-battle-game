@@ -1,0 +1,142 @@
+// 新玩法連線測試：局制和縮圈、穿牆雷射、可破壞的牆
+const { spawn } = require('child_process');
+const path = require('path');
+const WebSocket = require('ws');
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let ok = true;
+const check = (cond, label) => { console.log(`${cond ? '✅' : '❌'} ${label}`); if (!cond) ok = false; };
+
+function startServer(port, env) {
+  return spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: port, NPC_PER_ROOM: '0', ...env } });
+}
+function client(port, name, room) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://localhost:${port}/ws`);
+    const c = { ws, id: null, state: null, states: [], events: [], beams: [], hits: [] };
+    ws.on('open', () => ws.send(JSON.stringify({ t: 'join', name, room })));
+    ws.on('message', (raw) => {
+      const m = JSON.parse(raw);
+      if (m.t === 'welcome') { c.id = m.id; resolve(c); }
+      if (m.t === 'state') { c.state = m; c.states.push(m); if (c.states.length > 400) c.states.shift(); c.beams.push(...m.beams); c.hits.push(...m.hits); }
+      if (m.t === 'event') c.events.push(m.text);
+    });
+    ws.on('error', reject);
+  });
+}
+const send = (c, input) => c.ws.send(JSON.stringify({ t: 'input', up: false, down: false, left: false, right: false, fire: false, angle: 0, ...input }));
+const me = (c) => c.state.players.find(p => p.id === c.id);
+const segHitsRect = (x1, y1, x2, y2, w, pad) => {
+  for (let i = 0; i <= 100; i++) {
+    const x = x1 + (x2 - x1) * i / 100, y = y1 + (y2 - y1) * i / 100;
+    if (x > w.x - pad && x < w.x + w.w + pad && y > w.y - pad && y < w.y + w.h + pad) return true;
+  }
+  return false;
+};
+
+async function roundsTest() {
+  // 每局 6 秒、結算 1.5 秒：前 1.2 秒不縮，第 5.4 秒縮到最小
+  const port = 3994, srv = startServer(port, { ROUND_MS: '6000', RESULTS_MS: '1500', PICKUP_INTERVAL_MS: '999999' });
+  try {
+    await sleep(500);
+    const a = await client(port, 'Runner', 'round-room'), b = await client(port, 'Stay', 'round-room');
+    await sleep(300);
+    const r0 = a.state.round;
+    check(r0 && r0.n === 1 && r0.phase === 'play' && r0.left > 4, `第 1 局進行中（剩 ${r0 && r0.left} 秒）`);
+    // A 往離安全區中心最遠的角落跑
+    const z = r0.zone;
+    const goRight = z.x < 480, goDown = z.y < 300;
+    for (let i = 0; i < 90; i++) { send(a, { right: goRight, left: !goRight, down: goDown, up: !goDown }); await sleep(50); }
+    const zr = a.state.round.zone.r;
+    check(zr < r0.zone.r, `安全區在縮小（${r0.zone.r} → ${zr}）`);
+    const pa = me(a);
+    const outside = Math.hypot(pa.x - a.state.round.zone.x, pa.y - a.state.round.zone.y) > zr;
+    check(outside && pa.hp < 100, `跑到圈外的玩家會扣血（血量 ${pa.hp}）`);
+    // 等結算
+    let res = null;
+    for (let i = 0; i < 80 && !res; i++) { await sleep(50); if (a.state.round.phase === 'results') res = a.state.round; }
+    check(res && res.results && res.results.rank.length === 2, `時間到顯示結算排名（${res && res.results.rank.map(p => p.name + ':' + p.score).join(', ')}）`);
+    check(a.events.some(t => t.includes('第 1 局結束')), '公告第 1 局結束');
+    let next = null;
+    for (let i = 0; i < 80 && !next; i++) { await sleep(50); if (a.state.round.n === 2 && a.state.round.phase === 'play') next = a.state; }
+    check(next && next.players.every(p => p.score === 0 && p.kills === 0 && p.deaths === 0 && p.hp === 100), '自動開第 2 局，分數歸零、血量回滿');
+    a.ws.close(); b.ws.close();
+  } catch (e) { console.error(e); ok = false; }
+  srv.kill();
+}
+
+async function laserTest() {
+  // 只出雷射道具，每 0.3 秒一個
+  const port = 3993, srv = startServer(port, { PICKUP_ONLY: 'laser', PICKUP_INTERVAL_MS: '300' });
+  try {
+    await sleep(500);
+    const a = await client(port, 'Laser', 'laser-room'), b = await client(port, 'Target', 'laser-room');
+    await sleep(1200);
+    let wp = null;
+    for (let i = 0; i < 300 && !wp; i++) {
+      const p = me(a);
+      const sorted = a.state.pickups.slice().sort((u, v) => Math.hypot(u.x - p.x, u.y - p.y) - Math.hypot(v.x - p.x, v.y - p.y));
+      const k = sorted[Math.floor(i / 40) % Math.max(1, sorted.length)];
+      if (k) {
+        const wiggle = i % 20 < 4, dx = wiggle ? Math.random() - 0.5 : k.x - p.x, dy = wiggle ? Math.random() - 0.5 : k.y - p.y;
+        send(a, { right: dx > (wiggle ? 0 : 3), left: dx < (wiggle ? 0 : -3), down: dy > (wiggle ? 0 : 3), up: dy < (wiggle ? 0 : -3) });
+      }
+      await sleep(50);
+      wp = me(a).wp;
+    }
+    send(a, {});
+    check(wp && wp.type === 'laser' && wp.ammo === 6, `撿到穿牆雷射，彈藥 6 發（${JSON.stringify(wp)}）`);
+    if (!wp) return;
+    await sleep(100);
+    const hp0 = me(b).hp, pa = me(a), pb = me(b);
+    const ang = Math.atan2(pb.y - pa.y, pb.x - pa.x);
+    send(a, { fire: true, angle: ang }); await sleep(120); send(a, { fire: false, angle: ang }); await sleep(300);
+    const hpB = me(b).hp;
+    check(a.beams.length >= 1, '畫面收到雷射光束');
+    check(hpB <= hp0 - 35, `雷射打中目標（血量 ${hp0} → ${hpB}，隔牆也打得到）`);
+    check(me(a).wp && me(a).wp.ammo === 5, `開一槍彈藥少一發（剩 ${me(a).wp && me(a).wp.ammo}）`);
+    a.ws.close(); b.ws.close();
+  } catch (e) { console.error(e); ok = false; }
+  srv.kill();
+}
+
+async function wallTest() {
+  const port = 3992, srv = startServer(port, { PICKUP_INTERVAL_MS: '999999' });
+  try {
+    await sleep(500);
+    const a = await client(port, 'Breaker', 'wall-room');
+    await sleep(300);
+    const p = me(a), walls = a.state.walls;
+    // 找一面直線打得到的可破壞牆（中間沒有別的牆擋住）
+    const target = walls.filter(w => w.b).find(w => {
+      const cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+      return walls.every(o => o === w || !segHitsRect(p.x, p.y, cx, cy, o, 4));
+    });
+    if (!target) { console.log('ℹ️ 出生點看不到可破壞的牆，略過這一項'); a.ws.close(); return; }
+    const ang = Math.atan2(target.y + target.h / 2 - p.y, target.x + target.w / 2 - p.x);
+    send(a, { fire: true, angle: ang });
+    let after = null;
+    for (let i = 0; i < 100; i++) {
+      await sleep(50);
+      const w = a.state.walls.find(x => x.id === target.id);
+      if (!w || w.hp < target.hp) { after = w || { hp: 0 }; break; }
+    }
+    send(a, {});
+    check(after, `子彈打到可破壞的牆會扣血（${target.hp} → ${after ? after.hp : target.hp}）`);
+    // 繼續打到碎
+    send(a, { fire: true, angle: ang });
+    let gone = false;
+    for (let i = 0; i < 200 && !gone; i++) { await sleep(50); gone = !a.state.walls.some(x => x.id === target.id); }
+    send(a, {});
+    check(gone, '牆被打到血量歸零就碎掉');
+    a.ws.close();
+  } catch (e) { console.error(e); ok = false; }
+  srv.kill();
+}
+
+(async () => {
+  await roundsTest();
+  await laserTest();
+  await wallTest();
+  console.log(ok ? '\n新玩法連線測試全部通過' : '\n新玩法連線測試有失敗');
+  process.exit(ok ? 0 : 1);
+})();
